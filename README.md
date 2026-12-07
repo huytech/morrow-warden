@@ -2,7 +2,7 @@
 
 Morrow Warden is a lightweight server security dashboard. Its default standalone mode installs the dashboard, local Go control plane and agent on one Ubuntu server. The agent reports host posture and executes narrowly scoped, temporary nftables actions.
 
-## Standalone 0.4.6
+## Standalone 0.4.7
 
 - Agent enrollment with a deployment token.
 - Heartbeats with load, memory, disk, uptime, listening ports and failed systemd services.
@@ -70,7 +70,7 @@ Before a GitHub release exists, copy the local archive, its `.sha256` file and `
 
 ```bash
 sudo bash install-standalone.sh \
-  --archive ./morrow-warden-standalone_0.4.6_linux_amd64.tar.gz \
+  --archive ./morrow-warden-standalone_0.4.7_linux_amd64.tar.gz \
   --ip 203.0.113.10
 ```
 

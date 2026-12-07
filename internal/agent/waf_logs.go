@@ -20,21 +20,37 @@ var (
 	wafURIPattern          = regexp.MustCompile(`\[uri "([^"]+)"\]`)
 	wafUniquePattern       = regexp.MustCompile(`\[unique_id "([^"]+)"\]`)
 	wafClientPattern       = regexp.MustCompile(`client: ([^, ]+)`)
+	wafRequestPattern      = regexp.MustCompile(`request: "[A-Z]+ ([^ ]+) HTTP/[^"]+"`)
 	wafIndexPattern        = regexp.MustCompile(`^(\S+) (\S+) - \[([^\]]+)\] "([A-Z]+) ([^ ]+) [^"]+" ([0-9]{3}) .*? (/var/log/modsecurity/audit/\S+) [0-9]+`)
 )
 
 func collectWAFEvents() []model.WAFEvent {
-	raw, err := commandOutput(5*time.Second, "tail", "-n", "500", "/var/log/modsecurity/audit-index.log")
-	if err == nil || len(raw) > 0 {
-		if values := parseWAFAuditIndex(string(raw)); len(values) > 0 {
-			return values
+	values := []model.WAFEvent{}
+	if raw, err := commandOutput(5*time.Second, "tail", "-n", "500", "/var/log/modsecurity/audit-index.log"); err == nil || len(raw) > 0 {
+		values = append(values, parseWAFAuditIndex(string(raw))...)
+	}
+	if raw, err := commandOutput(5*time.Second, "tail", "-n", "5000", "/var/log/nginx/error.log"); err == nil || len(raw) > 0 {
+		values = mergeWAFEvents(values, parseWAFEvents(string(raw)))
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].Time.After(values[j].Time) })
+	if len(values) > 100 {
+		values = values[:100]
+	}
+	return values
+}
+
+func mergeWAFEvents(primary, fallback []model.WAFEvent) []model.WAFEvent {
+	seen := map[string]bool{}
+	result := make([]model.WAFEvent, 0, len(primary)+len(fallback))
+	for _, group := range [][]model.WAFEvent{primary, fallback} {
+		for _, event := range group {
+			if !seen[event.ID] {
+				seen[event.ID] = true
+				result = append(result, event)
+			}
 		}
 	}
-	raw, err = commandOutput(5*time.Second, "tail", "-n", "5000", "/var/log/nginx/error.log")
-	if err != nil && len(raw) == 0 {
-		return []model.WAFEvent{}
-	}
-	return parseWAFEvents(string(raw))
+	return result
 }
 
 func parseWAFAuditIndex(raw string) []model.WAFEvent {
@@ -104,7 +120,11 @@ func parseWAFEvents(raw string) []model.WAFEvent {
 			if host == "" {
 				host = firstMatch(wafFallbackHostPattern, line)
 			}
-			event = &model.WAFEvent{ID: unique, Time: when, Host: host, URI: firstMatch(wafURIPattern, line), ClientIP: firstMatch(wafClientPattern, line), RuleIDs: []int{}, Messages: []string{}}
+			uri := firstMatch(wafRequestPattern, line)
+			if uri == "" {
+				uri = firstMatch(wafURIPattern, line)
+			}
+			event = &model.WAFEvent{ID: unique, Time: when, Host: host, URI: uri, ClientIP: firstMatch(wafClientPattern, line), RuleIDs: []int{}, Messages: []string{}}
 			values[unique] = event
 		}
 		if strings.Contains(line, "Access denied with code") {
@@ -122,6 +142,9 @@ func parseWAFEvents(raw string) []model.WAFEvent {
 	}
 	result := make([]model.WAFEvent, 0, len(values))
 	for _, event := range values {
+		if event.Blocked && len(event.Messages) == 0 {
+			event.Messages = append(event.Messages, "Inbound anomaly score threshold exceeded")
+		}
 		if len(event.RuleIDs) > 0 || event.Blocked {
 			sort.Ints(event.RuleIDs)
 			result = append(result, *event)

@@ -74,6 +74,15 @@ PY
 then
   touch "$MODSEC_DIR/morrow-after.conf" "$MODSEC_DIR/morrow-enabled-hosts.data"
   grep -q 'morrow-after.conf' "$MODSEC_DIR/main.conf" || printf 'Include %s/morrow-after.conf\n' "$MODSEC_DIR" >> "$MODSEC_DIR/main.conf"
+  if grep -q 'SecRuleUpdateActionById 949110' "$MODSEC_DIR/morrow-after.conf"; then
+    sed -i '/SecRuleUpdateActionById 949110/c\SecRuleUpdateActionById 949110 "deny,status:418,log,auditlog"' "$MODSEC_DIR/morrow-after.conf"
+    sed -i '/SecRuleUpdateActionById 949111/c\SecRuleUpdateActionById 949111 "deny,status:418,log,auditlog"' "$MODSEC_DIR/morrow-after.conf"
+  else
+    cat >>"$MODSEC_DIR/morrow-after.conf" <<'EOF'
+SecRuleUpdateActionById 949110 "deny,status:418,log,auditlog"
+SecRuleUpdateActionById 949111 "deny,status:418,log,auditlog"
+EOF
+  fi
   python3 - "$STATUS" <<'PY'
 import json,sys
 p=sys.argv[1]; d=json.load(open(p))
@@ -151,8 +160,8 @@ SecAction "id:1001002,phase:1,pass,nolog,t:none,setvar:tx.inbound_anomaly_score_
 SecRule SERVER_NAME "!@pmFromFile /etc/nginx/modsec/morrow-enabled-hosts.data" "id:1001004,phase:1,pass,nolog,ctl:ruleEngine=Off"
 EOF
 cat >"$MODSEC_DIR/morrow-after.conf" <<'EOF'
-SecRuleUpdateActionById 949110 "deny,status:418"
-SecRuleUpdateActionById 949111 "deny,status:418"
+SecRuleUpdateActionById 949110 "deny,status:418,log,auditlog"
+SecRuleUpdateActionById 949111 "deny,status:418,log,auditlog"
 EOF
 cat >"$MODSEC_DIR/main.conf" <<EOF
 Include $MODSEC_DIR/modsecurity.conf

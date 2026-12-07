@@ -201,7 +201,7 @@ func ApplyLocal(config model.WAFConfig) (string, error) {
 		return "", err
 	}
 
-	after := "SecRuleUpdateActionById 949110 \"deny,status:418\"\nSecRuleUpdateActionById 949111 \"deny,status:418\"\n"
+	after := "SecRuleUpdateActionById 949110 \"deny,status:418,log,auditlog\"\nSecRuleUpdateActionById 949111 \"deny,status:418,log,auditlog\"\n"
 	if len(config.ExcludedRuleIDs) > 0 {
 		ids := make([]string, 0, len(config.ExcludedRuleIDs))
 		for _, id := range config.ExcludedRuleIDs {

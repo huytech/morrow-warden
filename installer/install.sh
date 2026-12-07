@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.4.6}"
+VERSION="${WARDEN_VERSION:-0.4.7}"
 SERVER=""
 TOKEN=""
 NAME="$(hostname -f 2>/dev/null || hostname)"
@@ -57,7 +57,7 @@ if ! command -v nft >/dev/null; then
 fi
 
 id morrow-warden >/dev/null 2>&1 || useradd --system --home /var/lib/morrow-warden --shell /usr/sbin/nologin morrow-warden
-usermod -a -G systemd-journal,adm morrow-warden 2>/dev/null || true
+usermod -a -G systemd-journal,adm,www-data morrow-warden 2>/dev/null || true
 install -o root -g root -m 0755 "${TMP}/morrow-warden-agent" /usr/local/bin/morrow-warden-agent
 install -d -o morrow-warden -g morrow-warden -m 0750 /etc/morrow-warden /var/lib/morrow-warden
 
