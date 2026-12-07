@@ -186,7 +186,7 @@ function OverviewPage({ overview, agents, events, standalone, onView, onSelect }
   return <>
     <section className="metric-grid">
       <Metric icon={<Server />} label={standalone ? "Server status" : "Online servers"} value={standalone ? (overview.onlineAgents ? "Online" : "Offline") : `${overview.onlineAgents}/${overview.totalAgents}`} detail="Reporting within 45 seconds" tone={standalone && !overview.onlineAgents ? "red" : "green"} />
-      <Metric icon={<LockKeyhole />} label="Failed SSH ? 24h" value={overview.failedSsh24h.toLocaleString()} detail={standalone ? "On this server" : "Across the managed fleet"} tone="amber" />
+      <Metric icon={<LockKeyhole />} label="Failed SSH / 24h" value={overview.failedSsh24h.toLocaleString()} detail={standalone ? "On this server" : "Across the managed fleet"} tone="amber" />
       <Metric icon={<Network />} label="Listening ports" value={overview.openPorts.toLocaleString()} detail="Unique listeners reported" tone="blue" />
       <Metric icon={<ShieldAlert />} label="Suspicious signals" value={overview.suspiciousSignals.toLocaleString()} detail="Deleted or temporary executables" tone={overview.suspiciousSignals ? "red" : "green"} />
     </section>
@@ -220,7 +220,7 @@ function StandaloneHealth({ agent }: { agent?: Agent }) {
     <div><span>Status</span><b><i className={`status-dot ${agent.status}`} />{agent.status}</b></div>
     <div><span>Hostname</span><b>{agent.hostname}</b></div>
     <div><span>Agent</span><b>v{agent.version || "unknown"}</b></div>
-    <div><span>Firewall</span><b>{agent.firewallBackend || "unknown"} ? {agent.applyEnabled ? "apply" : "observe"}</b></div>
+    <div><span>Firewall</span><b>{agent.firewallBackend || "unknown"} / {agent.applyEnabled ? "apply" : "observe"}</b></div>
     <div><span>Uptime</span><b>{duration(agent.uptimeSeconds)}</b></div>
     <div><span>Last heartbeat</span><b>{ago(agent.lastSeen)}</b></div>
   </div>;
@@ -247,7 +247,7 @@ function ThreatsPage({ agent, busy, onBlock }: { agent?: Agent; busy: boolean; o
   const processes = agent.suspiciousProcesses || [];
   return <div className="security-layout">
     <section className="panel threat-main">
-      <div className="panel-heading"><div><p>Authentication attacks ? 24h</p><h2>Failed SSH sources</h2></div><span>{agent.failedSsh24h.toLocaleString()} attempts</span></div>
+      <div className="panel-heading"><div><p>Authentication attacks / 24h</p><h2>Failed SSH sources</h2></div><span>{agent.failedSsh24h.toLocaleString()} attempts</span></div>
       {sources.length ? <div className="table-wrap"><table><thead><tr><th>Source IP</th><th>Attempts</th><th>Response</th></tr></thead><tbody>{sources.map(source => <tr key={source.ip}><td><b className="mono-value">{source.ip}</b></td><td>{source.attempts.toLocaleString()}</td><td><button className="table-action danger-text" disabled={busy} onClick={() => onBlock(source.ip)}><Ban />Block 1h</button></td></tr>)}</tbody></table></div> : <Empty title="No hostile SSH sources" text="No source IPs were found in the last 24 hours of SSH logs." />}
     </section>
     <section className="panel threat-side">
@@ -303,7 +303,7 @@ function Metric({ icon, label, value, detail, tone }: { icon: React.ReactNode; l
 function AgentTable({ agents, onSelect }: { agents: Agent[]; onSelect: (agent: Agent) => void }) {
   if (!agents.length) return <Empty title="No servers found" text="Agents appear here after enrollment and their first heartbeat." />;
   return <div className="table-wrap agent-table"><table><thead><tr><th>Server</th><th>Status</th><th>Firewall</th><th>Memory</th><th>SSH failures</th><th>Last seen</th><th /></tr></thead><tbody>
-    {agents.map(agent => <tr key={agent.id} onClick={() => onSelect(agent)}><td><div className="server-cell"><span><Server /></span><div><b>{agent.name}</b><small>{agent.hostname} ? {agent.os}/{agent.arch}</small></div></div></td><td><span className={`status-pill ${agent.status}`}><i />{agent.status}</span></td><td><span className="backend">{agent.firewallBackend || "unknown"}</span></td><td><div className="memory-cell"><span>{agent.memoryUsedPct.toFixed(0)}%</span><div><i style={{ width: `${Math.min(100, agent.memoryUsedPct)}%` }} /></div></div></td><td>{agent.failedSsh24h.toLocaleString()}</td><td>{ago(agent.lastSeen)}</td><td><ChevronRight /></td></tr>)}
+    {agents.map(agent => <tr key={agent.id} onClick={() => onSelect(agent)}><td><div className="server-cell"><span><Server /></span><div><b>{agent.name}</b><small>{agent.hostname} / {agent.os}/{agent.arch}</small></div></div></td><td><span className={`status-pill ${agent.status}`}><i />{agent.status}</span></td><td><span className="backend">{agent.firewallBackend || "unknown"}</span></td><td><div className="memory-cell"><span>{agent.memoryUsedPct.toFixed(0)}%</span><div><i style={{ width: `${Math.min(100, agent.memoryUsedPct)}%` }} /></div></div></td><td>{agent.failedSsh24h.toLocaleString()}</td><td>{ago(agent.lastSeen)}</td><td><ChevronRight /></td></tr>)}
   </tbody></table></div>;
 }
 
@@ -311,7 +311,7 @@ function EventList({ events, agents }: { events: EventItem[]; agents: Agent[] })
   if (!events.length) return <Empty title="No activity yet" text="Enrollment, authentication, threat and firewall events will be recorded here." />;
   return <div className="event-list">{events.map(event => {
     const subject = typeof event.metadata?.ip === "string" ? event.metadata.ip : typeof event.metadata?.target === "string" ? event.metadata.target : "";
-    return <div className={`event ${event.severity}`} key={event.id}><span>{severityIcon(event.severity)}</span><div><b>{event.message}</b><p>{subject ? `${subject} ? ` : ""}{agents.find(agent => agent.id === event.agentId)?.name || "Control plane"} ? {ago(event.createdAt)}</p></div></div>;
+    return <div className={`event ${event.severity}`} key={event.id}><span>{severityIcon(event.severity)}</span><div><b>{event.message}</b><p>{subject ? `${subject} / ` : ""}{agents.find(agent => agent.id === event.agentId)?.name || "Control plane"} / {ago(event.createdAt)}</p></div></div>;
   })}</div>;
 }
 
@@ -319,7 +319,7 @@ function AgentDrawer({ agent, onClose, onAction }: { agent: Agent; onClose: () =
   return <><button className="drawer-backdrop" aria-label="Close server details" onClick={onClose} /><aside className="drawer">
     <header><div><p>Server details</p><h2>{agent.name}</h2></div><button className="icon-button" onClick={onClose} aria-label="Close"><X /></button></header>
     <div className={`mode-banner ${agent.applyEnabled ? "apply" : "observe"}`}><Shield /><div><b>{agent.applyEnabled ? "Apply mode enabled" : "Observe-only mode"}</b><p>{agent.applyEnabled ? "Approved temporary firewall actions can be applied." : "Actions are audited but no firewall changes are made."}</p></div></div>
-    <section className="detail-grid"><div><span>Hostname</span><b>{agent.hostname}</b></div><div><span>Operating system</span><b>{agent.os} ? {agent.kernel || agent.arch}</b></div><div><span>Agent version</span><b>v{agent.version || "unknown"}</b></div><div><span>Uptime</span><b>{duration(agent.uptimeSeconds)}</b></div><div><span>Memory</span><b>{agent.memoryUsedPct.toFixed(1)}%</b></div><div><span>Disk</span><b>{(agent.diskUsedPct || 0).toFixed(1)}%</b></div></section>
+    <section className="detail-grid"><div><span>Hostname</span><b>{agent.hostname}</b></div><div><span>Operating system</span><b>{agent.os} / {agent.kernel || agent.arch}</b></div><div><span>Agent version</span><b>v{agent.version || "unknown"}</b></div><div><span>Uptime</span><b>{duration(agent.uptimeSeconds)}</b></div><div><span>Memory</span><b>{agent.memoryUsedPct.toFixed(1)}%</b></div><div><span>Disk</span><b>{(agent.diskUsedPct || 0).toFixed(1)}%</b></div></section>
     <section className="ports"><div className="section-line"><h3>Listening ports</h3><span>{agent.openPorts.length}</span></div>{agent.openPorts.slice(0, 12).map(port => <div key={`${port.protocol}-${port.port}`}><span>{port.protocol.toUpperCase()}</span><b>{port.port}</b><p>{port.address || "all interfaces"}</p></div>)}{!agent.openPorts.length ? <p className="muted">No listeners reported.</p> : null}</section>
     <footer><button className="secondary" onClick={onClose}>Close</button><button className="primary" onClick={onAction}><Ban />Firewall action</button></footer>
   </aside></>;
@@ -341,7 +341,7 @@ function ActionDialog({ agent, busy, onClose, onSubmit }: { agent: Agent; busy: 
     {invalidPort ? <p className="field-error">SSH port 22 is protected and cannot be blocked.</p> : null}
     <label htmlFor="ttl">Automatic expiry</label><select id="ttl" value={ttl} onChange={event => setTTL(Number(event.target.value))} disabled={operation === "unblock"}><option value={300}>5 minutes</option><option value={900}>15 minutes</option><option value={3600}>1 hour</option><option value={21600}>6 hours</option><option value={86400}>24 hours</option></select>
     <div className="safety-note"><Clock3 /><p><b>No permanent lockout.</b> Block rules expire automatically. Management ports remain protected by the agent.</p></div>
-    <footer><button className="secondary" onClick={onClose}>Cancel</button><button className="primary danger" disabled={busy || !target || invalidPort} onClick={() => onSubmit({ type, target, ttlSeconds: operation === "unblock" ? 60 : ttl })}>{busy ? "Queuing?" : agent.applyEnabled ? "Queue action" : "Queue dry run"}</button></footer>
+    <footer><button className="secondary" onClick={onClose}>Cancel</button><button className="primary danger" disabled={busy || !target || invalidPort} onClick={() => onSubmit({ type, target, ttlSeconds: operation === "unblock" ? 60 : ttl })}>{busy ? "Queuing..." : agent.applyEnabled ? "Queue action" : "Queue dry run"}</button></footer>
   </div></div>;
 }
 
@@ -354,7 +354,7 @@ function InstallDialog({ onClose }: { onClose: () => void }) {
   return <div className="modal-layer" role="presentation"><div className="modal install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title">
     <header><div><p>Enroll an Ubuntu server</p><h2 id="install-title">Install Morrow Warden</h2></div><button className="icon-button" onClick={onClose} aria-label="Close"><X /></button></header>
     <div className="install-body"><div className="install-steps"><span>1</span><p><b>Open a root shell</b> on the target Ubuntu server.</p><span>2</span><p><b>Run the generated command.</b> The release checksum is verified before installation.</p><span>3</span><p><b>Wait for enrollment.</b> New agents start in observe-only mode.</p></div>
-      {error ? <div className="dry-run-note"><CircleAlert /><span>{error}</span></div> : <div className="command-box"><code>{command || "Generating secure install command?"}</code><button onClick={() => void copyCommand()} disabled={!command} aria-label="Copy install command"><Copy />{copied ? "Copied" : "Copy"}</button></div>}
+      {error ? <div className="dry-run-note"><CircleAlert /><span>{error}</span></div> : <div className="command-box"><code>{command || "Generating secure install command..."}</code><button onClick={() => void copyCommand()} disabled={!command} aria-label="Copy install command"><Copy />{copied ? "Copied" : "Copy"}</button></div>}
       <div className="safety-note"><ShieldCheck /><p><b>Safe default.</b> Add <code>--apply</code> only after the management route is confirmed.</p></div>
     </div><footer><button className="secondary" onClick={onClose}>Close</button></footer>
   </div></div>;

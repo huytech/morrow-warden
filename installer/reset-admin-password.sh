@@ -12,9 +12,9 @@ echo
 HASH="$(python3 - "$PASSWORD" <<'PY'
 import base64, hashlib, os, sys
 salt = os.urandom(16)
-key = hashlib.scrypt(sys.argv[1].encode(), salt=salt, n=16384, r=8, p=1, dklen=32)
+key = hashlib.scrypt(sys.argv[1].encode(), salt=salt, n=131072, r=8, p=1, dklen=32, maxmem=256 * 1024 * 1024)
 b64 = lambda value: base64.urlsafe_b64encode(value).decode().rstrip('=')
-print(f"scrypt$16384$8$1${b64(salt)}$32${b64(key)}")
+print(f"scrypt$131072$8$1${b64(salt)}$32${b64(key)}")
 PY
 )"
 SESSION_SECRET="$(openssl rand -hex 32)"

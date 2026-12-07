@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.2.3}"
+VERSION="${WARDEN_VERSION:-0.2.4}"
 SERVER_IP=""
 HTTPS_PORT="8443"
 APPLY=false
@@ -155,9 +155,9 @@ if [[ ! -f "$WEB_ENV" || -n "$ADMIN_PASSWORD" ]] || ! grep -q '^WARDEN_ADMIN_PAS
   PASSWORD_HASH="$(python3 - "$ADMIN_PASSWORD" <<'PY'
 import base64, hashlib, os, sys
 salt = os.urandom(16)
-key = hashlib.scrypt(sys.argv[1].encode(), salt=salt, n=16384, r=8, p=1, dklen=32)
+key = hashlib.scrypt(sys.argv[1].encode(), salt=salt, n=131072, r=8, p=1, dklen=32, maxmem=256 * 1024 * 1024)
 b64 = lambda value: base64.urlsafe_b64encode(value).decode().rstrip('=')
-print(f"scrypt$16384$8$1${b64(salt)}$32${b64(key)}")
+print(f"scrypt$131072$8$1${b64(salt)}$32${b64(key)}")
 PY
 )"
   SESSION_SECRET="$(openssl rand -hex 32)"
@@ -258,6 +258,8 @@ chmod 0600 /etc/morrow-warden/tls.key
 chmod 0644 /etc/morrow-warden/tls.crt
 
 cat > /etc/nginx/sites-available/morrow-warden.conf <<EOF
+limit_req_zone \$binary_remote_addr zone=morrow_warden_login:10m rate=5r/m;
+
 server {
     listen ${HTTPS_PORT} ssl;
     listen [::]:${HTTPS_PORT} ssl;
@@ -267,6 +269,18 @@ server {
     ssl_certificate_key /etc/morrow-warden/tls.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     client_max_body_size 1m;
+    limit_req_status 429;
+
+    location = /api/auth/login {
+        limit_req zone=morrow_warden_login burst=4 nodelay;
+        proxy_pass http://127.0.0.1:3090;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 30s;
+    }
 
     location / {
         proxy_pass http://127.0.0.1:3090;

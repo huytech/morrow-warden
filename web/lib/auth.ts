@@ -57,7 +57,7 @@ export function verifyPassword(password: string) {
     const salt = Buffer.from(saltText, "base64url");
     const expected = Buffer.from(expectedText, "base64url");
     if (salt.length < 16 || expected.length !== keyLength) return false;
-    const actual = scryptSync(password, salt, keyLength, { N: n, r, p, maxmem: 128 * 1024 * 1024 });
+    const actual = scryptSync(password, salt, keyLength, { N: n, r, p, maxmem: 256 * 1024 * 1024 });
     return timingSafeEqual(actual, expected);
   } catch {
     return false;

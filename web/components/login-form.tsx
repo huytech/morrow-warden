@@ -33,7 +33,7 @@ export function LoginForm() {
         <label htmlFor="password">Password</label>
         <div className="login-field"><LockKeyhole /><input id="password" name="password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} autoFocus required /></div>
         {error ? <p className="login-error" role="alert">{error}</p> : null}
-        <button className="login-submit" disabled={busy}>{busy ? "Signing in?" : "Sign in"}</button>
+        <button className="login-submit" disabled={busy}>{busy ? "Signing in..." : "Sign in"}</button>
       </form>
       <p className="login-footnote">Protected by a secure, server-local admin session.</p>
     </section>
