@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -11,44 +11,88 @@ type Port struct {
 	Process  string `json:"process,omitempty"`
 }
 
+type SSHSource struct {
+	IP       string `json:"ip"`
+	Attempts int    `json:"attempts"`
+}
+
+type SuspiciousProcess struct {
+	PID        int    `json:"pid"`
+	Executable string `json:"executable"`
+	Reason     string `json:"reason"`
+}
+
+type FirewallRule struct {
+	Kind      string `json:"kind"`
+	Target    string `json:"target"`
+	ExpiresIn string `json:"expiresIn,omitempty"`
+}
+
+type SecurityCheck struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+}
+
+type ServiceStatus struct {
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	Description string `json:"description,omitempty"`
+}
+
 type Agent struct {
-	ID              string    `json:"id"`
-	Name            string    `json:"name"`
-	Hostname        string    `json:"hostname"`
-	OS              string    `json:"os"`
-	Kernel          string    `json:"kernel"`
-	Arch            string    `json:"arch"`
-	Version         string    `json:"version"`
-	FirewallBackend string    `json:"firewallBackend"`
-	ApplyEnabled    bool      `json:"applyEnabled"`
-	CPUCount        int       `json:"cpuCount"`
-	Load1           float64   `json:"load1"`
-	MemoryUsedPct   float64   `json:"memoryUsedPct"`
-	UptimeSeconds   int64     `json:"uptimeSeconds"`
-	FailedSSH24h    int       `json:"failedSsh24h"`
-	SuspiciousCount int       `json:"suspiciousCount"`
-	OpenPorts       []Port    `json:"openPorts"`
-	LastSeen        time.Time `json:"lastSeen"`
-	FirstSeen       time.Time `json:"firstSeen"`
-	Status          string    `json:"status"`
+	ID                  string              `json:"id"`
+	Name                string              `json:"name"`
+	Hostname            string              `json:"hostname"`
+	OS                  string              `json:"os"`
+	Kernel              string              `json:"kernel"`
+	Arch                string              `json:"arch"`
+	Version             string              `json:"version"`
+	FirewallBackend     string              `json:"firewallBackend"`
+	ApplyEnabled        bool                `json:"applyEnabled"`
+	CPUCount            int                 `json:"cpuCount"`
+	Load1               float64             `json:"load1"`
+	MemoryUsedPct       float64             `json:"memoryUsedPct"`
+	UptimeSeconds       int64               `json:"uptimeSeconds"`
+	FailedSSH24h        int                 `json:"failedSsh24h"`
+	SuspiciousCount     int                 `json:"suspiciousCount"`
+	DiskUsedPct         float64             `json:"diskUsedPct"`
+	RebootRequired      bool                `json:"rebootRequired"`
+	FailedSSHSources    []SSHSource         `json:"failedSshSources"`
+	SuspiciousProcesses []SuspiciousProcess `json:"suspiciousProcesses"`
+	FirewallRules       []FirewallRule      `json:"firewallRules"`
+	SecurityChecks      []SecurityCheck     `json:"securityChecks"`
+	FailedServices      []ServiceStatus     `json:"failedServices"`
+	OpenPorts           []Port              `json:"openPorts"`
+	LastSeen            time.Time           `json:"lastSeen"`
+	FirstSeen           time.Time           `json:"firstSeen"`
+	Status              string              `json:"status"`
 }
 
 type Heartbeat struct {
-	Name            string  `json:"name"`
-	Hostname        string  `json:"hostname"`
-	OS              string  `json:"os"`
-	Kernel          string  `json:"kernel"`
-	Arch            string  `json:"arch"`
-	Version         string  `json:"version"`
-	FirewallBackend string  `json:"firewallBackend"`
-	ApplyEnabled    bool    `json:"applyEnabled"`
-	CPUCount        int     `json:"cpuCount"`
-	Load1           float64 `json:"load1"`
-	MemoryUsedPct   float64 `json:"memoryUsedPct"`
-	UptimeSeconds   int64   `json:"uptimeSeconds"`
-	FailedSSH24h    int     `json:"failedSsh24h"`
-	SuspiciousCount int     `json:"suspiciousCount"`
-	OpenPorts       []Port  `json:"openPorts"`
+	Name                string              `json:"name"`
+	Hostname            string              `json:"hostname"`
+	OS                  string              `json:"os"`
+	Kernel              string              `json:"kernel"`
+	Arch                string              `json:"arch"`
+	Version             string              `json:"version"`
+	FirewallBackend     string              `json:"firewallBackend"`
+	ApplyEnabled        bool                `json:"applyEnabled"`
+	CPUCount            int                 `json:"cpuCount"`
+	Load1               float64             `json:"load1"`
+	MemoryUsedPct       float64             `json:"memoryUsedPct"`
+	UptimeSeconds       int64               `json:"uptimeSeconds"`
+	FailedSSH24h        int                 `json:"failedSsh24h"`
+	SuspiciousCount     int                 `json:"suspiciousCount"`
+	DiskUsedPct         float64             `json:"diskUsedPct"`
+	RebootRequired      bool                `json:"rebootRequired"`
+	FailedSSHSources    []SSHSource         `json:"failedSshSources"`
+	SuspiciousProcesses []SuspiciousProcess `json:"suspiciousProcesses"`
+	FirewallRules       []FirewallRule      `json:"firewallRules"`
+	SecurityChecks      []SecurityCheck     `json:"securityChecks"`
+	FailedServices      []ServiceStatus     `json:"failedServices"`
+	OpenPorts           []Port              `json:"openPorts"`
 }
 
 type Action struct {
@@ -104,4 +148,10 @@ type ActionRequest struct {
 type ActionResult struct {
 	Status  string `json:"status"`
 	Message string `json:"message"`
+}
+
+type AuthEventRequest struct {
+	Success  bool   `json:"success"`
+	IP       string `json:"ip"`
+	Username string `json:"username"`
 }

@@ -41,8 +41,9 @@ func main() {
 		logger.Info("agent enrolled", "agentId", config.AgentID)
 	}
 	manager := firewall.New(config.ProtectedPorts)
+	collector := warden.NewCollector()
 	run := func() {
-		hb := warden.Collect(config.Name, config.ApplyEnabled)
+		hb := collector.Collect(config.Name, config.ApplyEnabled)
 		if err := client.Heartbeat(hb); err != nil {
 			logger.Error("heartbeat", "error", err)
 			return

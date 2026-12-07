@@ -1,23 +1,34 @@
 "use client";
 
 import {
-  Activity, Ban, Bell, CheckCircle2, ChevronRight, CircleAlert, Clock3,
-  Cpu, Database, Gauge, HardDrive, ListFilter, LockKeyhole, Menu, Network,
-  RefreshCw, Search, Server, Settings, Shield, ShieldAlert, ShieldCheck, Plus, Copy,
-  TerminalSquare, Wifi, X, LogOut,
+  Activity, Ban, Bell, CheckCircle2, ChevronRight, CircleAlert, CircleCheck,
+  CircleX, Clock3, Copy, Cpu, Database, Flame, Gauge, HardDrive, LockKeyhole,
+  LogOut, Menu, Network, Plus, RefreshCw, Search, Server, Shield, ShieldAlert,
+  ShieldCheck, TerminalSquare, TriangleAlert, Wifi, Wrench, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Port = { protocol: string; address: string; port: number; process?: string };
+type SSHSource = { ip: string; attempts: number };
+type SuspiciousProcess = { pid: number; executable: string; reason: string };
+type FirewallRule = { kind: "ip" | "port"; target: string; expiresIn?: string };
+type SecurityCheck = { id: string; title: string; status: "pass" | "warn" | "fail"; detail: string };
+type ServiceStatus = { name: string; state: string; description?: string };
 type Agent = {
   id: string; name: string; hostname: string; os: string; kernel: string; arch: string;
   version: string; firewallBackend: string; applyEnabled: boolean; cpuCount: number;
-  load1: number; memoryUsedPct: number; uptimeSeconds: number; failedSsh24h: number;
-  suspiciousCount: number; openPorts: Port[]; lastSeen: string; firstSeen: string; status: string;
+  load1: number; memoryUsedPct: number; diskUsedPct: number; uptimeSeconds: number;
+  failedSsh24h: number; suspiciousCount: number; rebootRequired: boolean;
+  failedSshSources?: SSHSource[]; suspiciousProcesses?: SuspiciousProcess[];
+  firewallRules?: FirewallRule[]; securityChecks?: SecurityCheck[];
+  failedServices?: ServiceStatus[]; openPorts: Port[]; lastSeen: string;
+  firstSeen: string; status: string;
 };
 type Overview = { totalAgents: number; onlineAgents: number; openPorts: number; failedSsh24h: number; suspiciousSignals: number; averageMemory: number };
 type EventItem = { id: string; agentId?: string; severity: string; type: string; message: string; metadata?: Record<string, unknown>; createdAt: string };
-type View = "overview" | "agents" | "events";
+type DashboardSnapshot = { overview: Overview; agents: Agent[]; events: EventItem[] };
+type View = "overview" | "agents" | "threats" | "firewall" | "system" | "events";
+type ActionInput = { type: string; target: string; ttlSeconds: number };
 
 const emptyOverview: Overview = { totalAgents: 0, onlineAgents: 0, openPorts: 0, failedSsh24h: 0, suspiciousSignals: 0, averageMemory: 0 };
 
@@ -50,12 +61,19 @@ function severityIcon(severity: string) {
   return <CheckCircle2 />;
 }
 
+function checkIcon(status: SecurityCheck["status"]) {
+  if (status === "fail") return <CircleX />;
+  if (status === "warn") return <TriangleAlert />;
+  return <CircleCheck />;
+}
+
 export function Dashboard({ standalone, username }: { standalone: boolean; username: string }) {
   const [overview, setOverview] = useState(emptyOverview);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<Agent | null>(null);
+  const [actionAgent, setActionAgent] = useState<Agent | null>(null);
   const [actionOpen, setActionOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -67,39 +85,47 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
 
   const refresh = useCallback(async () => {
     try {
-      const [nextOverview, nextAgents, nextEvents] = await Promise.all([
-        api<Overview>("overview"), api<Agent[]>("agents"), api<EventItem[]>("events?limit=40"),
-      ]);
-      setOverview(nextOverview); setAgents(nextAgents); setEvents(nextEvents); setError("");
-      setSelected(current => current ? nextAgents.find(agent => agent.id === current.id) || null : current);
+      const snapshot = await api<DashboardSnapshot>("dashboard");
+      setOverview(snapshot.overview); setAgents(snapshot.agents); setEvents(snapshot.events); setError("");
+      setSelected(current => current ? snapshot.agents.find(agent => agent.id === current.id) || null : current);
+      setActionAgent(current => current ? snapshot.agents.find(agent => agent.id === current.id) || null : current);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Dashboard is unavailable");
     } finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 5000); return () => clearInterval(timer); }, [refresh]);
+  useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 10000); return () => clearInterval(timer); }, [refresh]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(timer); }, [notice]);
 
   const visibleAgents = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return needle ? agents.filter(agent => `${agent.name} ${agent.hostname} ${agent.os}`.toLowerCase().includes(needle)) : agents;
   }, [agents, query]);
+  const primary = agents[0];
 
-  async function submitAction(input: { type: string; target: string; ttlSeconds: number }) {
-    if (!selected || busy) return;
+  async function queueAction(agent: Agent, input: ActionInput) {
+    if (busy) return;
     setBusy(true);
     try {
-      await api(`agents/${selected.id}/actions`, { method: "POST", body: JSON.stringify(input) });
-      setActionOpen(false); setNotice(selected.applyEnabled ? "Firewall action queued" : "Dry-run action queued for observe-only agent");
+      await api(`agents/${agent.id}/actions`, { method: "POST", body: JSON.stringify(input) });
+      setActionOpen(false);
+      setNotice(agent.applyEnabled ? "Firewall action queued" : "Dry run queued; apply mode is disabled");
       await refresh();
     } catch (reason) { setNotice(reason instanceof Error ? reason.message : "Could not queue action"); }
     finally { setBusy(false); }
   }
 
+  function openAction(agent: Agent) {
+    setActionAgent(agent); setActionOpen(true);
+  }
+
   const nav = [
     { id: "overview" as const, label: "Overview", icon: Gauge },
-    { id: "agents" as const, label: standalone ? "This server" : "Servers", icon: Server },
-    { id: "events" as const, label: "Activity", icon: Activity },
+    ...(!standalone ? [{ id: "agents" as const, label: "Servers", icon: Server }] : []),
+    { id: "threats" as const, label: "Threats", icon: ShieldAlert, count: overview.failedSsh24h + overview.suspiciousSignals },
+    { id: "firewall" as const, label: "Firewall", icon: Flame, count: primary?.firewallRules?.length || 0 },
+    { id: "system" as const, label: "System", icon: Cpu },
+    { id: "events" as const, label: "Activity", icon: Activity, count: events.length },
   ];
 
   async function signOut() {
@@ -107,17 +133,23 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
     window.location.assign("/login");
   }
 
+  const title: Record<View, string> = {
+    overview: standalone ? "Server overview" : "Fleet overview",
+    agents: standalone ? "This server" : "Managed servers",
+    threats: "Threat intelligence",
+    firewall: "Firewall controls",
+    system: "System posture",
+    events: "Activity log",
+  };
+
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
       <div className="brand"><span className="brand-mark"><Shield /></span><span><b>Morrow</b> Warden</span></div>
       <nav>
-        <p>Workspace</p>
+        <p>Operations</p>
         {nav.map(item => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => { setView(item.id); setMobileNav(false); }}>
-          <item.icon /><span>{item.label}</span>{item.id === "events" && events.length > 0 ? <small>{Math.min(events.length, 99)}</small> : null}
+          <item.icon /><span>{item.label}</span>{item.count ? <small>{Math.min(item.count, 99)}</small> : null}
         </button>)}
-        <p>System</p>
-        <button className="disabled" disabled><ListFilter /><span>Policies</span><em>Next</em></button>
-        <button className="disabled" disabled><Settings /><span>Settings</span><em>Next</em></button>
       </nav>
       <div className="sidebar-health"><span><ShieldCheck /></span><div><b>Control plane</b><p>{error ? "Needs attention" : "All systems operational"}</p></div></div>
       <button className="profile" onClick={() => void signOut()} title="Sign out"><span>{username.slice(0, 2).toUpperCase()}</span><div><b>{username}</b><p>Administrator</p></div><LogOut /></button>
@@ -128,61 +160,117 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
     <main>
       <header className="topbar">
         <button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
-        <div><p>Security operations</p><h1>{view === "overview" ? (standalone ? "Server overview" : "Fleet overview") : view === "agents" ? (standalone ? "This server" : "Managed servers") : "Activity log"}</h1></div>
+        <div><p>Security operations</p><h1>{title[view]}</h1></div>
         <div className="top-actions">{!standalone ? <><button className="add-button" onClick={() => setInstallOpen(true)}><Plus />Add server</button><button className="icon-button" aria-label="Notifications"><Bell /></button></> : null}<button className="refresh-button" onClick={() => void refresh()} disabled={loading}><RefreshCw className={loading ? "spin" : ""} />Refresh</button></div>
       </header>
 
       <div className="content">
         {error ? <div className="error-banner"><CircleAlert /><div><b>Control plane unavailable</b><p>{error}</p></div><button onClick={() => void refresh()}>Retry</button></div> : null}
-        {view === "overview" ? <>
-          <section className="metric-grid">
-            <Metric icon={<Server />} label={standalone ? "Server status" : "Online servers"} value={standalone ? (overview.onlineAgents ? "Online" : "Offline") : `${overview.onlineAgents}/${overview.totalAgents}`} detail="Reporting within 45 seconds" tone={standalone && !overview.onlineAgents ? "red" : "green"} />
-            <Metric icon={<LockKeyhole />} label="Failed SSH · 24h" value={overview.failedSsh24h.toLocaleString()} detail={standalone ? "On this server" : "Across the managed fleet"} tone="amber" />
-            <Metric icon={<Network />} label="Listening ports" value={overview.openPorts.toLocaleString()} detail="Unique listeners reported" tone="blue" />
-            <Metric icon={<ShieldAlert />} label="Suspicious signals" value={overview.suspiciousSignals.toLocaleString()} detail="Deleted or temporary executables" tone={overview.suspiciousSignals ? "red" : "green"} />
-          </section>
-
-          <section className="overview-grid">
-            <div className="panel fleet-panel">
-              <div className="panel-heading"><div><p>{standalone ? "Local agent" : "Live inventory"}</p><h2>Server health</h2></div><button onClick={() => setView("agents")}>{standalone ? "Details" : "View all"} <ChevronRight /></button></div>
-              <AgentTable agents={agents.slice(0, 6)} onSelect={setSelected} />
-            </div>
-            <div className="panel activity-panel">
-              <div className="panel-heading"><div><p>Audit stream</p><h2>Recent activity</h2></div><span className="live-label"><i />Live</span></div>
-              <EventList events={events.slice(0, 8)} agents={agents} />
-            </div>
-          </section>
-
-          <section className="panel exposure-panel">
-            <div className="panel-heading"><div><p>{standalone ? "System posture" : "Fleet posture"}</p><h2>Resource and exposure summary</h2></div><span>Average memory {overview.averageMemory.toFixed(0)}%</span></div>
-            <div className="exposure-grid">
-              {agents.slice(0, 5).map(agent => <button key={agent.id} onClick={() => setSelected(agent)}>
-                <div className="server-line"><span className={`status-dot ${agent.status}`} /><b>{agent.name}</b><small>{agent.firewallBackend}</small></div>
-                <div className="bar"><span style={{ width: `${Math.min(100, agent.memoryUsedPct)}%` }} /></div>
-                <div className="server-stats"><span><Cpu />{agent.load1.toFixed(2)} load</span><span><HardDrive />{agent.memoryUsedPct.toFixed(0)}% memory</span><span><Wifi />{agent.openPorts.length} ports</span></div>
-              </button>)}
-              {!agents.length ? <Empty title="No agents enrolled" text="Install the Morrow Warden agent on a server to see its posture here." /> : null}
-            </div>
-          </section>
-        </> : null}
-
-        {view === "agents" ? <section className="panel full-panel">
-          <div className="panel-heading agents-heading"><div><p>{standalone ? "Local system" : "Inventory"}</p><h2>{standalone ? "Server details" : "Managed servers"}</h2></div><label className="search"><Search /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search servers" /></label></div>
-          <AgentTable agents={visibleAgents} onSelect={setSelected} />
-        </section> : null}
-
-        {view === "events" ? <section className="panel full-panel">
-          <div className="panel-heading"><div><p>Immutable audit trail</p><h2>Security and control activity</h2></div><span>{events.length} recent events</span></div>
-          <EventList events={events} agents={agents} />
-        </section> : null}
+        {view === "overview" ? <OverviewPage overview={overview} agents={agents} events={events} standalone={standalone} onView={setView} onSelect={setSelected} /> : null}
+        {view === "agents" ? <AgentsPage agents={visibleAgents} query={query} setQuery={setQuery} onSelect={setSelected} /> : null}
+        {view === "threats" ? <ThreatsPage agent={primary} busy={busy} onBlock={ip => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds: 3600 })} /> : null}
+        {view === "firewall" ? <FirewallPage agent={primary} busy={busy} onNewRule={() => primary && openAction(primary)} onUnblock={rule => primary && void queueAction(primary, { type: `unblock_${rule.kind}`, target: rule.target, ttlSeconds: 60 })} /> : null}
+        {view === "system" ? <SystemPage agent={primary} /> : null}
+        {view === "events" ? <EventsPage events={events} agents={agents} /> : null}
       </div>
     </main>
 
-    {selected ? <AgentDrawer agent={selected} onClose={() => setSelected(null)} onAction={() => setActionOpen(true)} /> : null}
-    {selected && actionOpen ? <ActionDialog agent={selected} busy={busy} onClose={() => setActionOpen(false)} onSubmit={submitAction} /> : null}
+    {selected ? <AgentDrawer agent={selected} onClose={() => setSelected(null)} onAction={() => openAction(selected)} /> : null}
+    {actionAgent && actionOpen ? <ActionDialog agent={actionAgent} busy={busy} onClose={() => setActionOpen(false)} onSubmit={input => void queueAction(actionAgent, input)} /> : null}
     {installOpen ? <InstallDialog onClose={() => setInstallOpen(false)} /> : null}
     {notice ? <div className="toast"><CheckCircle2 />{notice}</div> : null}
   </div>;
+}
+
+function OverviewPage({ overview, agents, events, standalone, onView, onSelect }: { overview: Overview; agents: Agent[]; events: EventItem[]; standalone: boolean; onView: (view: View) => void; onSelect: (agent: Agent) => void }) {
+  return <>
+    <section className="metric-grid">
+      <Metric icon={<Server />} label={standalone ? "Server status" : "Online servers"} value={standalone ? (overview.onlineAgents ? "Online" : "Offline") : `${overview.onlineAgents}/${overview.totalAgents}`} detail="Reporting within 45 seconds" tone={standalone && !overview.onlineAgents ? "red" : "green"} />
+      <Metric icon={<LockKeyhole />} label="Failed SSH ? 24h" value={overview.failedSsh24h.toLocaleString()} detail={standalone ? "On this server" : "Across the managed fleet"} tone="amber" />
+      <Metric icon={<Network />} label="Listening ports" value={overview.openPorts.toLocaleString()} detail="Unique listeners reported" tone="blue" />
+      <Metric icon={<ShieldAlert />} label="Suspicious signals" value={overview.suspiciousSignals.toLocaleString()} detail="Deleted or temporary executables" tone={overview.suspiciousSignals ? "red" : "green"} />
+    </section>
+    <section className="overview-grid">
+      <div className="panel fleet-panel">
+        <div className="panel-heading"><div><p>{standalone ? "Local agent" : "Live inventory"}</p><h2>Server health</h2></div><button onClick={() => onView(standalone ? "system" : "agents")}>{standalone ? "System posture" : "View all"} <ChevronRight /></button></div>
+        <AgentTable agents={agents.slice(0, 6)} onSelect={onSelect} />
+      </div>
+      <div className="panel activity-panel">
+        <div className="panel-heading"><div><p>Audit stream</p><h2>Recent activity</h2></div><span className="live-label"><i />Live</span></div>
+        <EventList events={events.slice(0, 8)} agents={agents} />
+      </div>
+    </section>
+    <section className="panel exposure-panel">
+      <div className="panel-heading"><div><p>{standalone ? "System posture" : "Fleet posture"}</p><h2>Resource and exposure summary</h2></div><span>Average memory {overview.averageMemory.toFixed(0)}%</span></div>
+      <div className="exposure-grid">
+        {agents.slice(0, 5).map(agent => <button key={agent.id} onClick={() => onSelect(agent)}>
+          <div className="server-line"><span className={`status-dot ${agent.status}`} /><b>{agent.name}</b><small>{agent.firewallBackend}</small></div>
+          <div className="bar"><span style={{ width: `${Math.min(100, agent.memoryUsedPct)}%` }} /></div>
+          <div className="server-stats"><span><Cpu />{agent.load1.toFixed(2)} load</span><span><HardDrive />{agent.memoryUsedPct.toFixed(0)}% memory</span><span><Wifi />{agent.openPorts.length} ports</span></div>
+        </button>)}
+        {!agents.length ? <Empty title="No agents enrolled" text="Install the Morrow Warden agent to see live posture." /> : null}
+      </div>
+    </section>
+  </>;
+}
+
+function AgentsPage({ agents, query, setQuery, onSelect }: { agents: Agent[]; query: string; setQuery: (value: string) => void; onSelect: (agent: Agent) => void }) {
+  return <section className="panel full-panel"><div className="panel-heading agents-heading"><div><p>Inventory</p><h2>Managed servers</h2></div><label className="search"><Search /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search servers" /></label></div><AgentTable agents={agents} onSelect={onSelect} /></section>;
+}
+
+function ThreatsPage({ agent, busy, onBlock }: { agent?: Agent; busy: boolean; onBlock: (ip: string) => void }) {
+  if (!agent) return <section className="panel full-panel"><Empty title="No server data" text="Wait for the local agent to enroll and report security telemetry." /></section>;
+  const sources = agent.failedSshSources || [];
+  const processes = agent.suspiciousProcesses || [];
+  return <div className="security-layout">
+    <section className="panel threat-main">
+      <div className="panel-heading"><div><p>Authentication attacks ? 24h</p><h2>Failed SSH sources</h2></div><span>{agent.failedSsh24h.toLocaleString()} attempts</span></div>
+      {sources.length ? <div className="table-wrap"><table><thead><tr><th>Source IP</th><th>Attempts</th><th>Response</th></tr></thead><tbody>{sources.map(source => <tr key={source.ip}><td><b className="mono-value">{source.ip}</b></td><td>{source.attempts.toLocaleString()}</td><td><button className="table-action danger-text" disabled={busy} onClick={() => onBlock(source.ip)}><Ban />Block 1h</button></td></tr>)}</tbody></table></div> : <Empty title="No hostile SSH sources" text="No source IPs were found in the last 24 hours of SSH logs." />}
+    </section>
+    <section className="panel threat-side">
+      <div className="panel-heading"><div><p>Runtime inspection</p><h2>Suspicious processes</h2></div><span>{processes.length}</span></div>
+      {processes.length ? <div className="signal-list">{processes.map(process => <div className="signal" key={process.pid}><span className="signal-icon critical"><ShieldAlert /></span><div><b>PID {process.pid}</b><p>{process.reason}</p><code>{process.executable}</code></div></div>)}</div> : <Empty title="No suspicious processes" text="No executables running from temporary, shared-memory or deleted paths." />}
+    </section>
+  </div>;
+}
+
+function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; busy: boolean; onNewRule: () => void; onUnblock: (rule: FirewallRule) => void }) {
+  if (!agent) return <section className="panel full-panel"><Empty title="No firewall telemetry" text="Wait for the local agent to report its firewall state." /></section>;
+  const rules = agent.firewallRules || [];
+  return <div className="page-stack">
+    <section className={`mode-banner standalone-mode ${agent.applyEnabled ? "apply" : "observe"}`}><Shield /><div><b>{agent.applyEnabled ? "Apply mode is enabled" : "Observe-only mode"}</b><p>{agent.applyEnabled ? "Temporary nftables rules can be created and removed from this dashboard." : "Actions are validated and audited but do not modify nftables until apply mode is enabled."}</p></div><button className="primary" onClick={onNewRule}><Plus />New rule</button></section>
+    <section className="panel full-panel compact-panel">
+      <div className="panel-heading"><div><p>Managed nftables table</p><h2>Active temporary rules</h2></div><span>{rules.length} active</span></div>
+      {rules.length ? <div className="table-wrap"><table><thead><tr><th>Resource</th><th>Target</th><th>Expires</th><th>Action</th></tr></thead><tbody>{rules.map(rule => <tr key={`${rule.kind}-${rule.target}`}><td><span className="backend">{rule.kind === "ip" ? "IPv4" : "TCP port"}</span></td><td><b className="mono-value">{rule.target}</b></td><td>{rule.expiresIn || "pending refresh"}</td><td><button className="table-action" disabled={busy} onClick={() => onUnblock(rule)}><ShieldCheck />Unblock</button></td></tr>)}</tbody></table></div> : <Empty title="No active managed rules" text="Temporary IP and port blocks created by Morrow Warden will appear here." />}
+    </section>
+    <div className="safety-note wide-note"><ShieldCheck /><p><b>Management lockout protection.</b> SSH port 22 and the configured dashboard port are rejected by both the control plane and the agent. Every block has a mandatory expiry.</p></div>
+  </div>;
+}
+
+function SystemPage({ agent }: { agent?: Agent }) {
+  if (!agent) return <section className="panel full-panel"><Empty title="No system telemetry" text="Wait for the local agent to report system posture." /></section>;
+  const checks = agent.securityChecks || [];
+  const services = agent.failedServices || [];
+  return <div className="page-stack">
+    <section className="system-metrics">
+      <Metric icon={<Cpu />} label="Load average" value={agent.load1.toFixed(2)} detail={`${agent.cpuCount} CPU cores`} tone="blue" />
+      <Metric icon={<HardDrive />} label="Memory used" value={`${agent.memoryUsedPct.toFixed(0)}%`} detail="Current utilization" tone={agent.memoryUsedPct >= 90 ? "red" : "green"} />
+      <Metric icon={<Database />} label="Disk used" value={`${(agent.diskUsedPct || 0).toFixed(0)}%`} detail="Root filesystem" tone={agent.diskUsedPct >= 90 ? "red" : "amber"} />
+      <Metric icon={<Clock3 />} label="Uptime" value={duration(agent.uptimeSeconds)} detail={agent.rebootRequired ? "Reboot required" : "No reboot pending"} tone={agent.rebootRequired ? "amber" : "green"} />
+    </section>
+    <section className="panel">
+      <div className="panel-heading"><div><p>Host hardening</p><h2>Security checks</h2></div><span>{checks.filter(check => check.status !== "pass").length} need attention</span></div>
+      {checks.length ? <div className="check-grid">{checks.map(check => <div className={`check-card ${check.status}`} key={check.id}><span>{checkIcon(check.status)}</span><div><b>{check.title}</b><p>{check.detail}</p></div></div>)}</div> : <Empty title="Checks are pending" text="The upgraded Linux agent will report hardening checks on its next heartbeat." />}
+    </section>
+    <section className="system-columns">
+      <div className="panel"><div className="panel-heading"><div><p>Network exposure</p><h2>Listening ports</h2></div><span>{agent.openPorts.length}</span></div>{agent.openPorts.length ? <div className="compact-list">{agent.openPorts.slice(0, 30).map(port => <div key={`${port.protocol}-${port.port}`}><span className="backend">{port.protocol.toUpperCase()}</span><b>{port.port}</b><p>{port.address || "all interfaces"}</p><small>{port.process || "process unavailable"}</small></div>)}</div> : <Empty title="No listeners reported" text="The agent did not report any listening sockets." />}</div>
+      <div className="panel"><div className="panel-heading"><div><p>Service health</p><h2>Failed systemd services</h2></div><span>{services.length}</span></div>{services.length ? <div className="signal-list">{services.map(service => <div className="signal" key={service.name}><span className="signal-icon critical"><Wrench /></span><div><b>{service.name}</b><p>{service.state}</p><small>{service.description}</small></div></div>)}</div> : <Empty title="All services healthy" text="No failed systemd services were reported." />}</div>
+    </section>
+  </div>;
+}
+
+function EventsPage({ events, agents }: { events: EventItem[]; agents: Agent[] }) {
+  return <section className="panel full-panel"><div className="panel-heading"><div><p>Immutable audit trail</p><h2>Security and control activity</h2></div><span>{events.length} recent events</span></div><EventList events={events} agents={agents} /></section>;
 }
 
 function Metric({ icon, label, value, detail, tone }: { icon: React.ReactNode; label: string; value: string; detail: string; tone: string }) {
@@ -190,28 +278,31 @@ function Metric({ icon, label, value, detail, tone }: { icon: React.ReactNode; l
 }
 
 function AgentTable({ agents, onSelect }: { agents: Agent[]; onSelect: (agent: Agent) => void }) {
-  if (!agents.length) return <Empty title="No servers found" text="The fleet will appear here as agents enroll and send heartbeats." />;
-  return <div className="table-wrap"><table><thead><tr><th>Server</th><th>Status</th><th>Firewall</th><th>Memory</th><th>SSH failures</th><th>Last seen</th><th /></tr></thead><tbody>
-    {agents.map(agent => <tr key={agent.id} onClick={() => onSelect(agent)}><td><div className="server-cell"><span><Server /></span><div><b>{agent.name}</b><small>{agent.hostname} · {agent.os}/{agent.arch}</small></div></div></td><td><span className={`status-pill ${agent.status}`}><i />{agent.status}</span></td><td><span className="backend">{agent.firewallBackend || "unknown"}</span></td><td><div className="memory-cell"><span>{agent.memoryUsedPct.toFixed(0)}%</span><div><i style={{ width: `${Math.min(100, agent.memoryUsedPct)}%` }} /></div></div></td><td>{agent.failedSsh24h.toLocaleString()}</td><td>{ago(agent.lastSeen)}</td><td><ChevronRight /></td></tr>)}
+  if (!agents.length) return <Empty title="No servers found" text="Agents appear here after enrollment and their first heartbeat." />;
+  return <div className="table-wrap agent-table"><table><thead><tr><th>Server</th><th>Status</th><th>Firewall</th><th>Memory</th><th>SSH failures</th><th>Last seen</th><th /></tr></thead><tbody>
+    {agents.map(agent => <tr key={agent.id} onClick={() => onSelect(agent)}><td><div className="server-cell"><span><Server /></span><div><b>{agent.name}</b><small>{agent.hostname} ? {agent.os}/{agent.arch}</small></div></div></td><td><span className={`status-pill ${agent.status}`}><i />{agent.status}</span></td><td><span className="backend">{agent.firewallBackend || "unknown"}</span></td><td><div className="memory-cell"><span>{agent.memoryUsedPct.toFixed(0)}%</span><div><i style={{ width: `${Math.min(100, agent.memoryUsedPct)}%` }} /></div></div></td><td>{agent.failedSsh24h.toLocaleString()}</td><td>{ago(agent.lastSeen)}</td><td><ChevronRight /></td></tr>)}
   </tbody></table></div>;
 }
 
 function EventList({ events, agents }: { events: EventItem[]; agents: Agent[] }) {
-  if (!events.length) return <Empty title="No activity yet" text="Enrollment, policy and firewall events will be recorded here." />;
-  return <div className="event-list">{events.map(event => <div className={`event ${event.severity}`} key={event.id}><span>{severityIcon(event.severity)}</span><div><b>{event.message}</b><p>{agents.find(agent => agent.id === event.agentId)?.name || "Control plane"} · {ago(event.createdAt)}</p></div></div>)}</div>;
+  if (!events.length) return <Empty title="No activity yet" text="Enrollment, authentication, threat and firewall events will be recorded here." />;
+  return <div className="event-list">{events.map(event => {
+    const subject = typeof event.metadata?.ip === "string" ? event.metadata.ip : typeof event.metadata?.target === "string" ? event.metadata.target : "";
+    return <div className={`event ${event.severity}`} key={event.id}><span>{severityIcon(event.severity)}</span><div><b>{event.message}</b><p>{subject ? `${subject} ? ` : ""}{agents.find(agent => agent.id === event.agentId)?.name || "Control plane"} ? {ago(event.createdAt)}</p></div></div>;
+  })}</div>;
 }
 
 function AgentDrawer({ agent, onClose, onAction }: { agent: Agent; onClose: () => void; onAction: () => void }) {
   return <><button className="drawer-backdrop" aria-label="Close server details" onClick={onClose} /><aside className="drawer">
     <header><div><p>Server details</p><h2>{agent.name}</h2></div><button className="icon-button" onClick={onClose} aria-label="Close"><X /></button></header>
     <div className={`mode-banner ${agent.applyEnabled ? "apply" : "observe"}`}><Shield /><div><b>{agent.applyEnabled ? "Apply mode enabled" : "Observe-only mode"}</b><p>{agent.applyEnabled ? "Approved temporary firewall actions can be applied." : "Actions are audited but no firewall changes are made."}</p></div></div>
-    <section className="detail-grid"><div><span>Hostname</span><b>{agent.hostname}</b></div><div><span>Operating system</span><b>{agent.os} · {agent.kernel || agent.arch}</b></div><div><span>Agent version</span><b>v{agent.version || "unknown"}</b></div><div><span>Uptime</span><b>{duration(agent.uptimeSeconds)}</b></div><div><span>Memory</span><b>{agent.memoryUsedPct.toFixed(1)}%</b></div><div><span>Load average</span><b>{agent.load1.toFixed(2)}</b></div></section>
+    <section className="detail-grid"><div><span>Hostname</span><b>{agent.hostname}</b></div><div><span>Operating system</span><b>{agent.os} ? {agent.kernel || agent.arch}</b></div><div><span>Agent version</span><b>v{agent.version || "unknown"}</b></div><div><span>Uptime</span><b>{duration(agent.uptimeSeconds)}</b></div><div><span>Memory</span><b>{agent.memoryUsedPct.toFixed(1)}%</b></div><div><span>Disk</span><b>{(agent.diskUsedPct || 0).toFixed(1)}%</b></div></section>
     <section className="ports"><div className="section-line"><h3>Listening ports</h3><span>{agent.openPorts.length}</span></div>{agent.openPorts.slice(0, 12).map(port => <div key={`${port.protocol}-${port.port}`}><span>{port.protocol.toUpperCase()}</span><b>{port.port}</b><p>{port.address || "all interfaces"}</p></div>)}{!agent.openPorts.length ? <p className="muted">No listeners reported.</p> : null}</section>
     <footer><button className="secondary" onClick={onClose}>Close</button><button className="primary" onClick={onAction}><Ban />Firewall action</button></footer>
   </aside></>;
 }
 
-function ActionDialog({ agent, busy, onClose, onSubmit }: { agent: Agent; busy: boolean; onClose: () => void; onSubmit: (input: { type: string; target: string; ttlSeconds: number }) => void }) {
+function ActionDialog({ agent, busy, onClose, onSubmit }: { agent: Agent; busy: boolean; onClose: () => void; onSubmit: (input: ActionInput) => void }) {
   const [resource, setResource] = useState<"ip" | "port">("ip");
   const [operation, setOperation] = useState<"block" | "unblock">("block");
   const [target, setTarget] = useState("");
@@ -226,8 +317,8 @@ function ActionDialog({ agent, busy, onClose, onSubmit }: { agent: Agent; busy: 
     <label htmlFor="target">{resource === "ip" ? "IPv4 address" : "Port number"}</label><input id="target" value={target} onChange={event => setTarget(event.target.value.trim())} placeholder={resource === "ip" ? "203.0.113.10" : "8080"} inputMode={resource === "port" ? "numeric" : "text"} />
     {invalidPort ? <p className="field-error">SSH port 22 is protected and cannot be blocked.</p> : null}
     <label htmlFor="ttl">Automatic expiry</label><select id="ttl" value={ttl} onChange={event => setTTL(Number(event.target.value))} disabled={operation === "unblock"}><option value={300}>5 minutes</option><option value={900}>15 minutes</option><option value={3600}>1 hour</option><option value={21600}>6 hours</option><option value={86400}>24 hours</option></select>
-    <div className="safety-note"><Clock3 /><p><b>No permanent lockout.</b> Block rules expire automatically. Port 22 remains protected by the agent.</p></div>
-    <footer><button className="secondary" onClick={onClose}>Cancel</button><button className="primary danger" disabled={busy || !target || invalidPort} onClick={() => onSubmit({ type, target, ttlSeconds: operation === "unblock" ? 60 : ttl })}>{busy ? "Queuing…" : agent.applyEnabled ? "Queue action" : "Queue dry run"}</button></footer>
+    <div className="safety-note"><Clock3 /><p><b>No permanent lockout.</b> Block rules expire automatically. Management ports remain protected by the agent.</p></div>
+    <footer><button className="secondary" onClick={onClose}>Cancel</button><button className="primary danger" disabled={busy || !target || invalidPort} onClick={() => onSubmit({ type, target, ttlSeconds: operation === "unblock" ? 60 : ttl })}>{busy ? "Queuing?" : agent.applyEnabled ? "Queue action" : "Queue dry run"}</button></footer>
   </div></div>;
 }
 
@@ -235,20 +326,14 @@ function InstallDialog({ onClose }: { onClose: () => void }) {
   const [command, setCommand] = useState("");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    void api<{ command: string }>("install-command").then(result => setCommand(result.command)).catch(reason => setError(reason instanceof Error ? reason.message : "Could not create install command"));
-  }, []);
-  async function copyCommand() {
-    if (!command) return;
-    await navigator.clipboard.writeText(command); setCopied(true); setTimeout(() => setCopied(false), 1800);
-  }
+  useEffect(() => { void api<{ command: string }>("install-command").then(result => setCommand(result.command)).catch(reason => setError(reason instanceof Error ? reason.message : "Could not create install command")); }, []);
+  async function copyCommand() { if (!command) return; await navigator.clipboard.writeText(command); setCopied(true); setTimeout(() => setCopied(false), 1800); }
   return <div className="modal-layer" role="presentation"><div className="modal install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title">
     <header><div><p>Enroll an Ubuntu server</p><h2 id="install-title">Install Morrow Warden</h2></div><button className="icon-button" onClick={onClose} aria-label="Close"><X /></button></header>
     <div className="install-body"><div className="install-steps"><span>1</span><p><b>Open a root shell</b> on the target Ubuntu server.</p><span>2</span><p><b>Run the generated command.</b> The release checksum is verified before installation.</p><span>3</span><p><b>Wait for enrollment.</b> New agents start in observe-only mode.</p></div>
-      {error ? <div className="dry-run-note"><CircleAlert /><span>{error}</span></div> : <div className="command-box"><code>{command || "Generating secure install command…"}</code><button onClick={() => void copyCommand()} disabled={!command} aria-label="Copy install command"><Copy />{copied ? "Copied" : "Copy"}</button></div>}
-      <div className="safety-note"><ShieldCheck /><p><b>Safe default.</b> The installer does not enable firewall writes. Add <code>--apply</code> only after the server is visible and its management route is confirmed.</p></div>
-    </div>
-    <footer><button className="secondary" onClick={onClose}>Close</button></footer>
+      {error ? <div className="dry-run-note"><CircleAlert /><span>{error}</span></div> : <div className="command-box"><code>{command || "Generating secure install command?"}</code><button onClick={() => void copyCommand()} disabled={!command} aria-label="Copy install command"><Copy />{copied ? "Copied" : "Copy"}</button></div>}
+      <div className="safety-note"><ShieldCheck /><p><b>Safe default.</b> Add <code>--apply</code> only after the management route is confirmed.</p></div>
+    </div><footer><button className="secondary" onClick={onClose}>Close</button></footer>
   </div></div>;
 }
 

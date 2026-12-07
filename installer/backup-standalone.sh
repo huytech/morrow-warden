@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+BACKUP_DIR="${MORROW_WARDEN_BACKUP_DIR:-/var/backups/morrow-warden}"
+umask 077
+mkdir -p "$BACKUP_DIR"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+ARCHIVE="${BACKUP_DIR}/morrow-warden-${STAMP}.tar.gz"
+items=()
+[[ -d /etc/morrow-warden ]] && items+=(etc/morrow-warden)
+[[ -d /var/lib/morrow-warden ]] && items+=(var/lib/morrow-warden)
+[[ -f /etc/nginx/sites-available/morrow-warden.conf ]] && items+=(etc/nginx/sites-available/morrow-warden.conf)
+if (( ${#items[@]} == 0 )); then
+  echo "No Morrow Warden data was found to back up." >&2
+  exit 1
+fi
+tar -czf "$ARCHIVE" -C / "${items[@]}"
+chmod 0600 "$ARCHIVE"
+mapfile -t old < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'morrow-warden-*.tar.gz' -printf '%T@ %p\n' | sort -nr | tail -n +11 | cut -d' ' -f2-)
+for file in "${old[@]}"; do rm -f -- "$file"; done
+echo "$ARCHIVE"

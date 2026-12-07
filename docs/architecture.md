@@ -2,7 +2,7 @@
 
 ## Standalone topology
 
-The default deployment runs Nginx on HTTPS port 8443, the Next.js dashboard on `127.0.0.1:3090`, the Go control plane on `127.0.0.1:9080`, and one local agent. Only Nginx is reachable from the network. A signed HttpOnly session protects the dashboard and its same-origin API proxy. The agent enrolls and polls entirely over localhost.
+The default deployment runs Nginx on HTTPS port 8443, the Next.js dashboard on `127.0.0.1:3090`, the Go control plane on `127.0.0.1:9080`, and one local agent. Only Nginx is reachable from the network. A signed HttpOnly session protects the dashboard and its same-origin API proxy. The agent enrolls and polls entirely over localhost. Fast resource and socket telemetry is refreshed every heartbeat; heavier SSH journal, nftables, systemd and hardening inspection is cached for one minute to limit server load.
 
 The installer generates a self-signed certificate with the selected IPv4 address as a subject alternative name. Browsers still require a one-time trust exception because no public certificate authority signs the certificate. Ports 22 and 8443 are protected in both configuration and the firewall agent.
 
@@ -20,6 +20,7 @@ The Linux agent defaults to observe-only mode. Apply mode gives the systemd serv
 3. The agent stores the credential in `/etc/morrow-warden/agent.json` and sends a heartbeat every 15 seconds.
 4. Operators queue validated actions through the dashboard.
 5. The agent polls one action, applies or dry-runs it, then reports the result.
+6. The agent reports ranked SSH sources, managed firewall rules, suspicious processes, system checks and failed services.
 6. The control plane appends enrollment, queue and result events to the audit stream.
 
 ## Firewall safety

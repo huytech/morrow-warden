@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -31,8 +32,11 @@ func (m *Manager) Apply(kind, target string, ttlSeconds int) (string, error) {
 	switch kind {
 	case "block_ip":
 		ip := net.ParseIP(target)
-		if ip == nil || ip.To4() == nil {
-			return "", errors.New("invalid IPv4 address")
+		if ip == nil || ip.To4() == nil || !ip.IsGlobalUnicast() {
+			return "", errors.New("invalid or protected IPv4 address")
+		}
+		if localAddress(ip) {
+			return "", errors.New("the server's own IP address is protected")
 		}
 		return m.script(fmt.Sprintf("add element inet morrow_warden blocked_ipv4 { %s timeout %ds }\n", ip.String(), boundedTTL(ttlSeconds)))
 	case "unblock_ip":
@@ -61,6 +65,23 @@ func (m *Manager) Apply(kind, target string, ttlSeconds int) (string, error) {
 	}
 }
 
+func localAddress(target net.IP) bool {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, address := range addresses {
+		value := address.String()
+		if ip, _, err := net.ParseCIDR(value); err == nil && ip.Equal(target) {
+			return true
+		}
+		if ip := net.ParseIP(value); ip != nil && ip.Equal(target) {
+			return true
+		}
+	}
+	return false
+}
+
 func boundedTTL(value int) int {
 	if value < 60 {
 		return 60
@@ -72,10 +93,19 @@ func boundedTTL(value int) int {
 }
 
 func (m *Manager) ensure() error {
-	if exec.Command("nft", "list", "table", "inet", "morrow_warden").Run() == nil {
+	tableExists := nftCheck("list", "table", "inet", "morrow_warden")
+	complete := tableExists &&
+		nftCheck("list", "set", "inet", "morrow_warden", "blocked_ipv4") &&
+		nftCheck("list", "set", "inet", "morrow_warden", "blocked_tcp_ports") &&
+		nftCheck("list", "chain", "inet", "morrow_warden", "input")
+	if complete {
 		return nil
 	}
-	script := `add table inet morrow_warden
+	prefix := ""
+	if tableExists {
+		prefix = "delete table inet morrow_warden\n"
+	}
+	script := prefix + `add table inet morrow_warden
 add set inet morrow_warden blocked_ipv4 { type ipv4_addr; flags timeout; }
 add set inet morrow_warden blocked_tcp_ports { type inet_service; flags timeout; }
 add chain inet morrow_warden input { type filter hook input priority -5; policy accept; }
@@ -84,6 +114,12 @@ add rule inet morrow_warden input tcp dport @blocked_tcp_ports counter drop
 `
 	_, err := m.script(script)
 	return err
+}
+
+func nftCheck(args ...string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "nft", args...).Run() == nil
 }
 
 func (m *Manager) script(value string) (string, error) {

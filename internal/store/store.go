@@ -40,7 +40,10 @@ func New(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(raw, &s.data); err != nil {
-		return nil, err
+		backup, backupErr := os.ReadFile(path + ".bak")
+		if backupErr != nil || json.Unmarshal(backup, &s.data) != nil {
+			return nil, err
+		}
 	}
 	if s.data.Agents == nil {
 		s.data.Agents = map[string]model.Agent{}
@@ -66,7 +69,8 @@ func (s *Store) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o750); err != nil {
+	directory := filepath.Dir(s.path)
+	if err := os.MkdirAll(directory, 0o750); err != nil {
 		return err
 	}
 	raw, err := json.MarshalIndent(s.data, "", "  ")
@@ -74,10 +78,33 @@ func (s *Store) persistLocked() error {
 		return err
 	}
 	tmp := s.path + ".next"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if _, err = file.Write(raw); err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	backupNext := s.path + ".bak.next"
+	_ = os.Remove(backupNext)
+	if err := os.Link(s.path, backupNext); err == nil {
+		_ = os.Rename(backupNext, s.path+".bak")
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	if dir, err := os.Open(directory); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+	return nil
 }
 
 func (s *Store) Enroll(name, hostname string) (model.Agent, string, error) {
@@ -106,12 +133,26 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	if !ok {
 		return os.ErrNotExist
 	}
+	hadHeartbeat := agent.Version != ""
+	previousSSH, previousSuspicious, previousFailedServices := agent.FailedSSH24h, agent.SuspiciousCount, len(agent.FailedServices)
 	agent.Name, agent.Hostname, agent.OS, agent.Kernel, agent.Arch = hb.Name, hb.Hostname, hb.OS, hb.Kernel, hb.Arch
 	agent.Version, agent.FirewallBackend, agent.ApplyEnabled = hb.Version, hb.FirewallBackend, hb.ApplyEnabled
 	agent.CPUCount, agent.Load1, agent.MemoryUsedPct, agent.UptimeSeconds = hb.CPUCount, hb.Load1, hb.MemoryUsedPct, hb.UptimeSeconds
 	agent.FailedSSH24h, agent.SuspiciousCount, agent.OpenPorts = hb.FailedSSH24h, hb.SuspiciousCount, hb.OpenPorts
+	agent.DiskUsedPct, agent.RebootRequired = hb.DiskUsedPct, hb.RebootRequired
+	agent.FailedSSHSources, agent.SuspiciousProcesses = hb.FailedSSHSources, hb.SuspiciousProcesses
+	agent.FirewallRules, agent.SecurityChecks, agent.FailedServices = hb.FirewallRules, hb.SecurityChecks, hb.FailedServices
 	agent.LastSeen, agent.Status = time.Now().UTC(), "online"
 	s.data.Agents[id] = agent
+	if hadHeartbeat && hb.FailedSSH24h >= previousSSH+10 {
+		s.addEventLocked(model.Event{AgentID: id, Severity: "warning", Type: "threat.ssh_spike", Message: "SSH attack activity increased", Metadata: map[string]any{"attempts24h": hb.FailedSSH24h, "increase": hb.FailedSSH24h - previousSSH}})
+	}
+	if hb.SuspiciousCount > previousSuspicious {
+		s.addEventLocked(model.Event{AgentID: id, Severity: "critical", Type: "threat.suspicious_process", Message: "Suspicious process detected", Metadata: map[string]any{"count": hb.SuspiciousCount}})
+	}
+	if len(hb.FailedServices) > 0 && previousFailedServices == 0 {
+		s.addEventLocked(model.Event{AgentID: id, Severity: "critical", Type: "system.failed_service", Message: "Systemd service failure detected", Metadata: map[string]any{"count": len(hb.FailedServices)}})
+	}
 	return s.persistLocked()
 }
 
@@ -229,4 +270,11 @@ func (s *Store) addEventLocked(event model.Event) {
 	if len(s.data.Events) > 2000 {
 		s.data.Events = append([]model.Event(nil), s.data.Events[len(s.data.Events)-2000:]...)
 	}
+}
+
+func (s *Store) RecordEvent(event model.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.addEventLocked(event)
+	return s.persistLocked()
 }

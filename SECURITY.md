@@ -15,3 +15,10 @@ The agent must remain in observe-only mode until the management route, protected
 - Five failed sign-ins from one IP trigger a 15-minute in-memory block.
 - The generated IP certificate is self-signed and requires a first-visit browser trust exception.
 - Resetting the password also rotates the session secret and revokes existing browser sessions.
+
+## Backups and upgrades
+
+- The installer creates a root-only backup before changing an existing installation.
+- `morrow-warden-backup` archives configuration, credentials, audit data and the Nginx site with mode `0600`.
+- The backup command retains the ten newest archives under `/var/backups/morrow-warden`.
+- Store writes use an atomic replacement, file sync and a previous-snapshot backup for startup recovery.

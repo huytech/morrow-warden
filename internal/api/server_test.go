@@ -58,6 +58,9 @@ func TestActionValidationProtectsSSH(t *testing.T) {
 	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "192.0.2.5", TTLSeconds: 300}, 22); err != nil {
 		t.Fatal(err)
 	}
+	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "127.0.0.1", TTLSeconds: 300}, 22); err == nil {
+		t.Fatal("loopback address must be protected")
+	}
 	if err := validateAction(model.ActionRequest{Type: "block_port", Target: "8443", TTLSeconds: 300}, 22, 8443); err == nil {
 		t.Fatal("dashboard port must be protected")
 	}
@@ -75,5 +78,58 @@ func TestInstallCommandUsesConfiguredPublicURL(t *testing.T) {
 	server.Handler().ServeHTTP(rec, req)
 	if rec.Code != 200 || !bytes.Contains(rec.Body.Bytes(), []byte("--server https://warden.example.com")) {
 		t.Fatalf("install command: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestActionProtectsCurrentOperatorIP(t *testing.T) {
+	data, _ := store.New("")
+	agent, _, _ := data.Enroll("Server", "host")
+	server, err := New(Config{AdminToken: "admin-token-123456", EnrollmentToken: "enroll-token-123456"}, data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := bytes.NewBufferString(`{"type":"block_ip","target":"203.0.113.25","ttlSeconds":300}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+agent.ID+"/actions", body)
+	req.Header.Set("X-Admin-Token", "admin-token-123456")
+	req.Header.Set("X-Operator-IP", "203.0.113.25")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !bytes.Contains(rec.Body.Bytes(), []byte("current operator IP")) {
+		t.Fatalf("operator protection: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAuthenticationEventIsAudited(t *testing.T) {
+	data, _ := store.New("")
+	server, err := New(Config{AdminToken: "admin-token-123456", EnrollmentToken: "enroll-token-123456"}, data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth-events", bytes.NewBufferString(`{"success":false,"ip":"203.0.113.7","username":"admin"}`))
+	req.Header.Set("X-Admin-Token", "admin-token-123456")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("auth event status %d: %s", rec.Code, rec.Body.String())
+	}
+	events := data.Events(5)
+	if len(events) != 1 || events[0].Type != "auth.login_failed" {
+		t.Fatalf("unexpected events: %#v", events)
+	}
+}
+
+func TestDashboardSnapshot(t *testing.T) {
+	data, _ := store.New("")
+	_, _, _ = data.Enroll("Server", "host")
+	server, err := New(Config{AdminToken: "admin-token-123456", EnrollmentToken: "enroll-token-123456"}, data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/dashboard", nil)
+	req.Header.Set("X-Admin-Token", "admin-token-123456")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"overview"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"agents"`)) {
+		t.Fatalf("dashboard snapshot: %d %s", rec.Code, rec.Body.String())
 	}
 }

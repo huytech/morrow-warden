@@ -16,7 +16,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   try {
     const response = await fetch(url, {
       method: request.method,
-      headers: { "Content-Type": request.headers.get("content-type") || "application/json", "X-Admin-Token": token },
+      headers: { "Content-Type": request.headers.get("content-type") || "application/json", "X-Admin-Token": token, "X-Operator-IP": request.headers.get("x-real-ip") || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "" },
       body,
       cache: "no-store",
       signal: AbortSignal.timeout(12000),

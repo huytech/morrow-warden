@@ -23,12 +23,17 @@ jobs:
           node-version: "24.23.0"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Test
-        run: go test ./...
+      - name: Test Go and installers
+        run: |
+          go test ./...
+          go vet ./...
+          bash -n installer/*.sh
       - name: Build dashboard
         working-directory: web
         run: |
           npm ci
+          npm audit --omit=dev
+          npm run typecheck
           npm run build
           mkdir -p .next/standalone/.next
           cp -a .next/static .next/standalone/.next/static
@@ -50,8 +55,9 @@ jobs:
           cp -a web/.next/standalone/. morrow-warden-standalone/web/
           cp deploy/morrow-warden-control-plane.service deploy/morrow-warden-web.service deploy/morrow-warden-agent.service morrow-warden-standalone/systemd/
           cp installer/reset-admin-password.sh morrow-warden-standalone/morrow-warden-reset-password
+          cp installer/backup-standalone.sh morrow-warden-standalone/morrow-warden-backup
           cp installer/uninstall-standalone.sh morrow-warden-standalone/morrow-warden-uninstall
-          chmod +x morrow-warden-standalone/morrow-warden-reset-password morrow-warden-standalone/morrow-warden-uninstall
+          chmod +x morrow-warden-standalone/morrow-warden-reset-password morrow-warden-standalone/morrow-warden-backup morrow-warden-standalone/morrow-warden-uninstall
 
           NODE_VERSION="24.23.0"
           NODE_ARCH="$([[ "$GOARCH" == "amd64" ]] && echo x64 || echo arm64)"

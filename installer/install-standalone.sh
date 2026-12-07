@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.1.0}"
+VERSION="${WARDEN_VERSION:-0.2.0}"
 SERVER_IP=""
 HTTPS_PORT="8443"
 APPLY=false
@@ -73,7 +73,12 @@ fi
 (cd "$TMP" && sha256sum -c "${ASSET}.sha256")
 tar -xzf "${TMP}/${ASSET}" -C "$TMP"
 RELEASE_DIR="${TMP}/morrow-warden-standalone"
-[[ -x "${RELEASE_DIR}/morrow-warden-control-plane" && -x "${RELEASE_DIR}/morrow-warden-agent" && -x "${RELEASE_DIR}/runtime/node" && -f "${RELEASE_DIR}/web/server.js" ]] || { echo "Release archive is incomplete." >&2; exit 1; }
+[[ -x "${RELEASE_DIR}/morrow-warden-control-plane" && -x "${RELEASE_DIR}/morrow-warden-agent" && -x "${RELEASE_DIR}/runtime/node" && -x "${RELEASE_DIR}/morrow-warden-backup" && -f "${RELEASE_DIR}/web/server.js" ]] || { echo "Release archive is incomplete." >&2; exit 1; }
+
+if [[ -d /etc/morrow-warden || -d /var/lib/morrow-warden ]]; then
+  BACKUP_PATH="$(bash "${RELEASE_DIR}/morrow-warden-backup")"
+  echo "Existing installation backed up to ${BACKUP_PATH}."
+fi
 
 packages=()
 command -v nginx >/dev/null 2>&1 || packages+=(nginx)
@@ -237,15 +242,20 @@ install -o root -g root -m 0644 "${RELEASE_DIR}/systemd/morrow-warden-control-pl
 install -o root -g root -m 0644 "${RELEASE_DIR}/systemd/morrow-warden-web.service" /etc/systemd/system/morrow-warden-web.service
 install -o root -g root -m 0644 "${RELEASE_DIR}/systemd/morrow-warden-agent.service" /etc/systemd/system/morrow-warden-agent.service
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-reset-password" /usr/local/sbin/morrow-warden-reset-password
+install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-backup" /usr/local/sbin/morrow-warden-backup
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-uninstall" /usr/local/sbin/morrow-warden-uninstall
 
-if [[ ! -f /etc/morrow-warden/tls.key || ! -f /etc/morrow-warden/tls.crt ]]; then
+CERT_VALID=false
+if [[ -f /etc/morrow-warden/tls.key && -f /etc/morrow-warden/tls.crt ]] && openssl x509 -in /etc/morrow-warden/tls.crt -checkip "$SERVER_IP" -noout >/dev/null 2>&1; then
+  CERT_VALID=true
+fi
+if [[ "$CERT_VALID" != true ]]; then
   openssl req -x509 -nodes -newkey rsa:3072 -days 825 \
     -keyout /etc/morrow-warden/tls.key -out /etc/morrow-warden/tls.crt \
     -subj "/CN=${SERVER_IP}" -addext "subjectAltName=IP:${SERVER_IP}" >/dev/null 2>&1
-  chmod 0600 /etc/morrow-warden/tls.key
-  chmod 0644 /etc/morrow-warden/tls.crt
 fi
+chmod 0600 /etc/morrow-warden/tls.key
+chmod 0644 /etc/morrow-warden/tls.crt
 
 cat > /etc/nginx/sites-available/morrow-warden.conf <<EOF
 server {

@@ -7,7 +7,7 @@ PURGE=false
 systemctl disable --now morrow-warden-agent.service morrow-warden-web.service morrow-warden-control-plane.service 2>/dev/null || true
 rm -f /etc/systemd/system/morrow-warden-agent.service /etc/systemd/system/morrow-warden-web.service /etc/systemd/system/morrow-warden-control-plane.service
 rm -f /usr/local/bin/morrow-warden-agent /usr/local/bin/morrow-warden-control-plane
-rm -f /usr/local/sbin/morrow-warden-reset-password /usr/local/sbin/morrow-warden-uninstall
+rm -f /usr/local/sbin/morrow-warden-reset-password /usr/local/sbin/morrow-warden-backup /usr/local/sbin/morrow-warden-uninstall
 rm -f /etc/nginx/sites-enabled/morrow-warden.conf /etc/nginx/sites-available/morrow-warden.conf
 rm -rf /opt/morrow-warden
 systemctl daemon-reload

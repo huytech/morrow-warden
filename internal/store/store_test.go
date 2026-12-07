@@ -1,6 +1,8 @@
 package store
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/huytech/morrow-warden/internal/model"
@@ -37,5 +39,51 @@ func TestEnrollmentHeartbeatAndAction(t *testing.T) {
 	}
 	if len(s.Events(10)) < 3 {
 		t.Fatal("expected audit events")
+	}
+}
+
+func TestHeartbeatCreatesSecurityEventsOnNewSignals(t *testing.T) {
+	s, _ := New("")
+	agent, _, _ := s.Enroll("Server", "host")
+	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", Version: "0.2.0", FailedSSH24h: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", Version: "0.2.0", FailedSSH24h: 15, SuspiciousCount: 1, FailedServices: []model.ServiceStatus{{Name: "nginx.service", State: "failed"}}}); err != nil {
+		t.Fatal(err)
+	}
+	events := s.Events(20)
+	seen := map[string]bool{}
+	for _, event := range events {
+		seen[event.Type] = true
+	}
+	for _, kind := range []string{"threat.ssh_spike", "threat.suspicious_process", "system.failed_service"} {
+		if !seen[kind] {
+			t.Fatalf("missing event %s: %#v", kind, events)
+		}
+	}
+}
+
+func TestStoreRecoversFromBackup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "warden.json")
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := s.Enroll("Server", "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", Version: "0.2.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recovered.Agents()) != 1 {
+		t.Fatalf("backup recovery lost agent: %#v", recovered.Agents())
 	}
 }

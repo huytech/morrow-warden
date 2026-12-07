@@ -4,6 +4,20 @@ import { clearLoginFailures, loginAllowed, recordLoginFailure } from "../../../.
 
 export const runtime = "nodejs";
 
+async function auditLogin(success: boolean, ip: string, username: string) {
+  const base = (process.env.WARDEN_API_URL || "http://127.0.0.1:9080").replace(/\/$/, "");
+  const token = process.env.WARDEN_ADMIN_TOKEN;
+  if (!token) return;
+  try {
+    await fetch(`${base}/api/v1/auth-events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Admin-Token": token },
+      body: JSON.stringify({ success, ip, username }),
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch { /* Login must remain available if audit persistence is temporarily unavailable. */ }
+}
+
 function clientIP(request: NextRequest) {
   return request.headers.get("x-real-ip") || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
 }
@@ -23,11 +37,13 @@ export async function POST(request: NextRequest) {
   if (username.length > 80 || password.length > 256 || username !== adminUsername() || !verifyPassword(password)) {
     recordLoginFailure(ip);
     console.warn("admin sign-in failed", { ip });
+    await auditLogin(false, ip, username);
     return NextResponse.json({ error: "Incorrect username or password" }, { status: 401 });
   }
 
   clearLoginFailures(ip);
   console.info("admin signed in", { ip, username });
+  await auditLogin(true, ip, username);
   const response = NextResponse.json({ authenticated: true });
   response.cookies.set(SESSION_COOKIE, createSession(username), { httpOnly: true, secure: secureCookie(), sameSite: "strict", path: "/", maxAge: sessionMaxAge });
   return response;

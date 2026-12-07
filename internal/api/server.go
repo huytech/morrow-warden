@@ -60,9 +60,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/agent/actions", s.agent(s.nextAction))
 	s.mux.HandleFunc("POST /api/v1/agent/actions/{id}/result", s.agent(s.actionResult))
 	s.mux.HandleFunc("GET /api/v1/overview", s.admin(s.overview))
+	s.mux.HandleFunc("GET /api/v1/dashboard", s.admin(s.dashboard))
 	s.mux.HandleFunc("GET /api/v1/agents", s.admin(s.agents))
 	s.mux.HandleFunc("GET /api/v1/events", s.admin(s.events))
 	s.mux.HandleFunc("GET /api/v1/install-command", s.admin(s.installCommand))
+	s.mux.HandleFunc("POST /api/v1/auth-events", s.admin(s.authEvent))
 	s.mux.HandleFunc("POST /api/v1/agents/{id}/actions", s.admin(s.addAction))
 }
 
@@ -182,11 +184,37 @@ func (s *Server) actionResult(w http.ResponseWriter, r *http.Request, agentID st
 func (s *Server) overview(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, s.store.Overview())
 }
+
+func (s *Server) dashboard(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, 200, map[string]any{"overview": s.store.Overview(), "agents": s.store.Agents(), "events": s.store.Events(80)})
+}
 func (s *Server) agents(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.store.Agents()) }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	writeJSON(w, 200, s.store.Events(limit))
+}
+
+func (s *Server) authEvent(w http.ResponseWriter, r *http.Request) {
+	var req model.AuthEventRequest
+	if err := decode(r, &req); err != nil {
+		writeError(w, 400, "invalid authentication event")
+		return
+	}
+	req.IP, req.Username = strings.TrimSpace(req.IP), strings.TrimSpace(req.Username)
+	if len(req.IP) > 64 || len(req.Username) > 80 {
+		writeError(w, 400, "authentication event is too long")
+		return
+	}
+	severity, eventType, message := "warning", "auth.login_failed", "Admin sign-in failed"
+	if req.Success {
+		severity, eventType, message = "info", "auth.login_succeeded", "Admin signed in"
+	}
+	if err := s.store.RecordEvent(model.Event{Severity: severity, Type: eventType, Message: message, Metadata: map[string]any{"ip": req.IP, "username": req.Username}}); err != nil {
+		writeError(w, 500, "could not persist authentication event")
+		return
+	}
+	writeJSON(w, 202, map[string]bool{"accepted": true})
 }
 
 func (s *Server) installCommand(w http.ResponseWriter, _ *http.Request) {
@@ -213,6 +241,9 @@ func validateAction(req model.ActionRequest, protectedPorts ...int) error {
 		if ip == nil || ip.To4() == nil {
 			return errors.New("target must be an IPv4 address")
 		}
+		if !ip.IsGlobalUnicast() {
+			return errors.New("loopback, multicast and unspecified addresses are protected")
+		}
 	case "block_port", "unblock_port":
 		port, err := strconv.Atoi(req.Target)
 		if err != nil || port < 1 || port > 65535 {
@@ -238,6 +269,14 @@ func (s *Server) addAction(w http.ResponseWriter, r *http.Request) {
 	if err := validateAction(req, s.config.ProtectedPorts...); err != nil {
 		writeError(w, 400, err.Error())
 		return
+	}
+	if req.Type == "block_ip" {
+		operatorIP := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Operator-IP")))
+		targetIP := net.ParseIP(req.Target)
+		if operatorIP != nil && targetIP != nil && operatorIP.Equal(targetIP) {
+			writeError(w, 400, "cannot block the current operator IP")
+			return
+		}
 	}
 	action, err := s.store.AddAction(r.PathValue("id"), req)
 	if err != nil {
@@ -272,11 +311,42 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusWriter) Write(value []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(value)
+}
+
 func (s *Server) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
-		next.ServeHTTP(w, r)
-		s.log.Info("http request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(started))
+		wrapped := &statusWriter{ResponseWriter: w}
+		next.ServeHTTP(wrapped, r)
+		status := wrapped.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		quietAgentRequest := strings.HasPrefix(r.URL.Path, "/api/v1/agent/") && status < 400
+		quietDashboardPoll := r.Method == http.MethodGet && status < 400 && (r.URL.Path == "/api/v1/overview" || r.URL.Path == "/api/v1/dashboard" || r.URL.Path == "/api/v1/agents" || r.URL.Path == "/api/v1/events" || r.URL.Path == "/health")
+		if quietAgentRequest || quietDashboardPoll {
+			return
+		}
+		level := slog.LevelInfo
+		if status >= 400 {
+			level = slog.LevelWarn
+		}
+		s.log.Log(r.Context(), level, "http request", "method", r.Method, "path", r.URL.Path, "status", status, "duration", time.Since(started))
 	})
 }
 

@@ -2,15 +2,19 @@
 
 Morrow Warden is a lightweight server security dashboard. Its default standalone mode installs the dashboard, local Go control plane and agent on one Ubuntu server. The agent reports host posture and executes narrowly scoped, temporary nftables actions.
 
-## Current MVP
+## Standalone 0.2.0
 
 - Agent enrollment with a deployment token.
-- Heartbeats with load, memory, uptime, SSH failures, listeners and suspicious executable signals.
+- Heartbeats with load, memory, disk, uptime, listening ports and failed systemd services.
+- Ranked SSH attack sources from the last 24 hours with one-click temporary blocking.
+- Concrete suspicious-process details for executables running from `/tmp`, shared memory or deleted paths.
+- Active managed nftables rules with expiry and one-click unblock.
+- Host hardening checks for SSH, firewall, disk capacity, reboot state and failed services.
 - Observe-only mode by default.
 - Temporary IPv4 and TCP-port blocks through a dedicated `inet morrow_warden` nftables table.
 - Automatic nftables expiry from 60 seconds to 24 hours.
 - SSH port 22 protected in the API and agent.
-- JSON audit store with atomic writes.
+- Durable JSON audit store with atomic writes, fsync and automatic backup recovery.
 - Responsive dashboard with an admin login, signed 12-hour session and per-IP login throttling.
 - Same-origin API proxy keeps the internal admin token out of the browser.
 - One-command standalone Ubuntu installer with SHA-256 verification, self-signed IP TLS and hardened systemd services.
@@ -57,7 +61,7 @@ Before a GitHub release exists, copy the local archive, its `.sha256` file and `
 
 ```bash
 sudo bash install-standalone.sh \
-  --archive ./morrow-warden-standalone_0.1.0_linux_amd64.tar.gz \
+  --archive ./morrow-warden-standalone_0.2.0_linux_amd64.tar.gz \
   --ip 203.0.113.10
 ```
 
@@ -67,6 +71,7 @@ Useful maintenance commands:
 
 ```bash
 sudo morrow-warden-reset-password
+sudo morrow-warden-backup
 sudo morrow-warden-uninstall
 sudo morrow-warden-uninstall --purge
 ```
@@ -88,4 +93,4 @@ Add `--apply` only after observing a server and confirming its management path. 
 
 Morrow Warden does not replace nftables. It owns one isolated table and accepts only validated IPv4 addresses or TCP ports. Block entries have mandatory expiry, port 22 is protected, and the agent runs with `CAP_NET_ADMIN` rather than unrestricted root.
 
-The MVP JSON store is suitable for one standalone server or a small private fleet. PostgreSQL, signed single-use enrollment tokens, RBAC and policy approvals are the next production milestones.
+The durable JSON store is designed for one standalone server or a small private fleet. PostgreSQL remains the planned backend for larger centralized deployments. PostgreSQL, signed single-use enrollment tokens, RBAC and policy approvals are the next production milestones.
