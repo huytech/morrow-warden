@@ -43,6 +43,7 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		OpenPorts: []model.Port{}, FailedSSHSources: []model.SSHSource{},
 		SuspiciousProcesses: []model.SuspiciousProcess{}, FirewallRules: []model.FirewallRule{},
 		SecurityChecks: []model.SecurityCheck{}, FailedServices: []model.ServiceStatus{},
+		WebRuntimes: []model.WebRuntime{}, WebSecurityChecks: []model.SecurityCheck{},
 	}
 	if runtime.GOOS != "linux" {
 		hb.FirewallBackend = "unavailable"
@@ -61,6 +62,8 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		hb.FirewallRules = append([]model.FirewallRule(nil), c.slow.FirewallRules...)
 		hb.SecurityChecks = append([]model.SecurityCheck(nil), c.slow.SecurityChecks...)
 		hb.FailedServices = append([]model.ServiceStatus(nil), c.slow.FailedServices...)
+		hb.WebRuntimes = append([]model.WebRuntime(nil), c.slow.WebRuntimes...)
+		hb.WebSecurityChecks = append([]model.SecurityCheck(nil), c.slow.WebSecurityChecks...)
 	}
 	return hb
 }
@@ -127,6 +130,8 @@ func collectLinuxSlow(hb *model.Heartbeat) {
 		hb.RebootRequired = true
 	}
 	hb.SecurityChecks = collectSecurityChecks(*hb)
+	hb.WebRuntimes = collectWebRuntimes()
+	hb.WebSecurityChecks = collectWebSecurityChecks(hb.WebRuntimes, hb.OpenPorts)
 }
 
 func commandOutput(timeout time.Duration, name string, args ...string) ([]byte, error) {

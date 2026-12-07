@@ -2,7 +2,7 @@
 
 import {
   Activity, Ban, Bell, CheckCircle2, ChevronRight, CircleAlert, CircleCheck,
-  CircleX, Clock3, Copy, Cpu, Database, Flame, Gauge, HardDrive, LockKeyhole,
+  CircleX, Clock3, Code2, Copy, Cpu, Database, Flame, Gauge, HardDrive, LockKeyhole,
   LogOut, Menu, Network, Plus, RefreshCw, Search, Server, Shield, ShieldAlert,
   ShieldCheck, TerminalSquare, TriangleAlert, Wifi, Wrench, X,
 } from "lucide-react";
@@ -14,6 +14,7 @@ type SuspiciousProcess = { pid: number; executable: string; reason: string };
 type FirewallRule = { kind: "ip" | "port"; target: string; expiresIn?: string };
 type SecurityCheck = { id: string; title: string; status: "pass" | "warn" | "fail"; detail: string };
 type ServiceStatus = { name: string; state: string; description?: string };
+type WebRuntime = { kind: string; version: string; status: "pass" | "warn" | "fail"; detail: string; service?: string; path?: string };
 type Agent = {
   id: string; name: string; hostname: string; os: string; kernel: string; arch: string;
   version: string; firewallBackend: string; applyEnabled: boolean; cpuCount: number;
@@ -21,18 +22,18 @@ type Agent = {
   failedSsh24h: number; suspiciousCount: number; rebootRequired: boolean;
   failedSshSources?: SSHSource[]; suspiciousProcesses?: SuspiciousProcess[];
   firewallRules?: FirewallRule[]; securityChecks?: SecurityCheck[];
-  failedServices?: ServiceStatus[]; openPorts: Port[]; lastSeen: string;
+  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; openPorts: Port[]; lastSeen: string;
   firstSeen: string; status: string;
 };
 type Overview = { totalAgents: number; onlineAgents: number; openPorts: number; failedSsh24h: number; suspiciousSignals: number; averageMemory: number };
 type EventItem = { id: string; agentId?: string; severity: string; type: string; message: string; metadata?: Record<string, unknown>; createdAt: string };
 type ActionItem = { id: string; agentId: string; type: string; target: string; status: "queued" | "running" };
 type DashboardSnapshot = { overview: Overview; agents: Agent[]; events: EventItem[]; actions: ActionItem[] };
-export type View = "overview" | "agents" | "threats" | "firewall" | "system" | "events";
+export type View = "overview" | "agents" | "threats" | "firewall" | "web" | "system" | "events";
 type ActionInput = { type: string; target: string; ttlSeconds: number };
 
 const emptyOverview: Overview = { totalAgents: 0, onlineAgents: 0, openPorts: 0, failedSsh24h: 0, suspiciousSignals: 0, averageMemory: 0 };
-const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", system: "/system", events: "/activity" };
+const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", web: "/web-security", system: "/system", events: "/activity" };
 const viewsByPath = Object.fromEntries(Object.entries(routes).map(([view, path]) => [path, view])) as Record<string, View>;
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -139,6 +140,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
     ...(!standalone ? [{ id: "agents" as const, label: "Servers", icon: Server }] : []),
     { id: "threats" as const, label: "Threats", icon: ShieldAlert, count: overview.failedSsh24h + overview.suspiciousSignals },
     { id: "firewall" as const, label: "Firewall", icon: Flame, count: primary?.firewallRules?.length || 0 },
+    { id: "web" as const, label: "Web security", icon: Code2, count: (primary?.webRuntimes?.filter(runtime => runtime.status !== "pass").length || 0) + (primary?.webSecurityChecks?.filter(check => check.status !== "pass").length || 0) },
     { id: "system" as const, label: "System", icon: Cpu },
     { id: "events" as const, label: "Activity", icon: Activity, count: events.length },
   ];
@@ -159,6 +161,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
     agents: standalone ? "This server" : "Managed servers",
     threats: "Threat intelligence",
     firewall: "Firewall controls",
+    web: "PHP and Next.js security",
     system: "System posture",
     events: "Activity log",
   };
@@ -191,6 +194,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
         {view === "agents" ? <AgentsPage agents={visibleAgents} query={query} setQuery={setQuery} onSelect={setSelected} /> : null}
         {view === "threats" ? <ThreatsPage agent={primary} actions={actions} busy={busy} onBlock={ip => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds: 3600 })} /> : null}
         {view === "firewall" ? <FirewallPage agent={primary} busy={busy} onNewRule={() => primary && openAction(primary)} onUnblock={rule => primary && void queueAction(primary, { type: `unblock_${rule.kind}`, target: rule.target, ttlSeconds: 60 })} /> : null}
+        {view === "web" ? <WebSecurityPage agent={primary} /> : null}
         {view === "system" ? <SystemPage agent={primary} /> : null}
         {view === "events" ? <EventsPage events={events} agents={agents} /> : null}
       </div>
@@ -299,6 +303,24 @@ function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; bu
       {rules.length ? <div className="table-wrap"><table><thead><tr><th>Resource</th><th>Target</th><th>Expires</th><th>Action</th></tr></thead><tbody>{rules.map(rule => <tr key={`${rule.kind}-${rule.target}`}><td><span className="backend">{rule.kind === "ip" ? "IPv4" : "TCP port"}</span></td><td><b className="mono-value">{rule.target}</b></td><td>{rule.expiresIn || "pending refresh"}</td><td><button className="table-action" disabled={busy} onClick={() => onUnblock(rule)}><ShieldCheck />Unblock</button></td></tr>)}</tbody></table></div> : <Empty title="No active managed rules" text="Temporary IP and port blocks created by Morrow Warden will appear here." />}
     </section>
     <div className="safety-note wide-note"><ShieldCheck /><p><b>Management lockout protection.</b> SSH port 22 and the configured dashboard port are rejected by both the control plane and the agent. Every block has a mandatory expiry.</p></div>
+  </div>;
+}
+
+function WebSecurityPage({ agent }: { agent?: Agent }) {
+  if (!agent) return <section className="panel full-panel"><Empty title="No web runtime telemetry" text="Wait for the Linux agent to inspect PHP-FPM and Next.js." /></section>;
+  const runtimes = agent.webRuntimes || [];
+  const checks = agent.webSecurityChecks || [];
+  const attention = runtimes.filter(runtime => runtime.status !== "pass").length + checks.filter(check => check.status !== "pass").length;
+  return <div className="page-stack">
+    <section className="web-security-banner"><Code2 /><div><b>Observation mode for legacy web applications</b><p>Morrow Warden inventories active PHP-FPM and Next.js runtimes and reports risky settings. It does not modify PHP, Nginx or application files.</p></div><span>{attention} need attention</span></section>
+    <section className="panel">
+      <div className="panel-heading"><div><p>Active application runtimes</p><h2>PHP and Next.js versions</h2></div><span>{runtimes.length} detected</span></div>
+      {runtimes.length ? <div className="runtime-grid">{runtimes.map(runtime => <div className={`runtime-card ${runtime.status}`} key={`${runtime.kind}-${runtime.service}-${runtime.version}`}><span>{runtime.kind === "PHP-FPM" ? "PHP" : "NEXT"}</span><div><p>{runtime.kind}</p><h3>{runtime.version}</h3><small>{runtime.service || runtime.path}</small></div><div className="runtime-state">{checkIcon(runtime.status)}<b>{runtime.status === "pass" ? "Patched baseline" : runtime.status === "fail" ? "Action required" : "Review"}</b></div><p className="runtime-detail">{runtime.detail}</p></div>)}</div> : <Empty title="No PHP-FPM or Next.js runtime detected" text="The agent found no active supported web runtime process." />}
+    </section>
+    <section className="panel">
+      <div className="panel-heading"><div><p>Configuration review</p><h2>Web runtime hardening</h2></div><span>{checks.filter(check => check.status !== "pass").length} findings</span></div>
+      {checks.length ? <div className="check-grid">{checks.map(check => <div className={`check-card ${check.status}`} key={check.id}><span>{checkIcon(check.status)}</span><div><b>{check.title}</b><p>{check.detail}</p></div></div>)}</div> : <Empty title="Checks are pending" text="Web hardening findings will appear after the next slow telemetry cycle." />}
+    </section>
   </div>;
 }
 

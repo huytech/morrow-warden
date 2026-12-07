@@ -2,7 +2,7 @@
 
 Morrow Warden is a lightweight server security dashboard. Its default standalone mode installs the dashboard, local Go control plane and agent on one Ubuntu server. The agent reports host posture and executes narrowly scoped, temporary nftables actions.
 
-## Standalone 0.2.7
+## Standalone 0.3.0
 
 - Agent enrollment with a deployment token.
 - Heartbeats with load, memory, disk, uptime, listening ports and failed systemd services.
@@ -10,6 +10,8 @@ Morrow Warden is a lightweight server security dashboard. Its default standalone
 - Concrete suspicious-process details for executables running from `/tmp`, shared memory or deleted paths.
 - Active managed nftables rules with expiry and one-click unblock.
 - Host hardening checks for SSH, firewall, disk capacity, reboot state and failed services.
+- Dedicated PHP and Next.js security view with active runtime inventory, lifecycle status and PHP-FPM configuration findings.
+- Next.js advisory baselines and PHP branch support warnings are evaluated locally without sending telemetry to an external service.
 - Observe-only mode by default.
 - Temporary IPv4 and TCP-port blocks through a dedicated `inet morrow_warden` nftables table.
 - Automatic nftables expiry from 60 seconds to 24 hours.
@@ -61,7 +63,7 @@ Before a GitHub release exists, copy the local archive, its `.sha256` file and `
 
 ```bash
 sudo bash install-standalone.sh \
-  --archive ./morrow-warden-standalone_0.2.7_linux_amd64.tar.gz \
+  --archive ./morrow-warden-standalone_0.3.0_linux_amd64.tar.gz \
   --ip 203.0.113.10
 ```
 

@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.2.7"
+const Version = "0.3.0"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -35,6 +35,15 @@ type SecurityCheck struct {
 	Detail string `json:"detail"`
 }
 
+type WebRuntime struct {
+	Kind    string `json:"kind"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+	Detail  string `json:"detail"`
+	Service string `json:"service,omitempty"`
+	Path    string `json:"path,omitempty"`
+}
+
 type ServiceStatus struct {
 	Name        string `json:"name"`
 	State       string `json:"state"`
@@ -64,6 +73,8 @@ type Agent struct {
 	FirewallRules       []FirewallRule      `json:"firewallRules"`
 	SecurityChecks      []SecurityCheck     `json:"securityChecks"`
 	FailedServices      []ServiceStatus     `json:"failedServices"`
+	WebRuntimes         []WebRuntime        `json:"webRuntimes"`
+	WebSecurityChecks   []SecurityCheck     `json:"webSecurityChecks"`
 	OpenPorts           []Port              `json:"openPorts"`
 	LastSeen            time.Time           `json:"lastSeen"`
 	FirstSeen           time.Time           `json:"firstSeen"`
@@ -92,6 +103,8 @@ type Heartbeat struct {
 	FirewallRules       []FirewallRule      `json:"firewallRules"`
 	SecurityChecks      []SecurityCheck     `json:"securityChecks"`
 	FailedServices      []ServiceStatus     `json:"failedServices"`
+	WebRuntimes         []WebRuntime        `json:"webRuntimes"`
+	WebSecurityChecks   []SecurityCheck     `json:"webSecurityChecks"`
 	OpenPorts           []Port              `json:"openPorts"`
 }
 

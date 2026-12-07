@@ -49,7 +49,7 @@ func TestHeartbeatCreatesSecurityEventsOnNewSignals(t *testing.T) {
 	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", Version: "0.2.0", FailedSSH24h: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", Version: "0.2.0", FailedSSH24h: 15, SuspiciousCount: 1, FailedServices: []model.ServiceStatus{{Name: "nginx.service", State: "failed"}}}); err != nil {
+	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", Version: "0.2.0", FailedSSH24h: 15, SuspiciousCount: 1, FailedServices: []model.ServiceStatus{{Name: "nginx.service", State: "failed"}}, WebRuntimes: []model.WebRuntime{{Kind: "PHP-FPM", Version: "7.4.33", Status: "fail"}}}); err != nil {
 		t.Fatal(err)
 	}
 	events := s.Events(20)
@@ -57,7 +57,7 @@ func TestHeartbeatCreatesSecurityEventsOnNewSignals(t *testing.T) {
 	for _, event := range events {
 		seen[event.Type] = true
 	}
-	for _, kind := range []string{"threat.ssh_spike", "threat.suspicious_process", "system.failed_service"} {
+	for _, kind := range []string{"threat.ssh_spike", "threat.suspicious_process", "system.failed_service", "web.runtime_risk"} {
 		if !seen[kind] {
 			t.Fatalf("missing event %s: %#v", kind, events)
 		}

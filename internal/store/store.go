@@ -140,6 +140,7 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	}
 	hadHeartbeat := agent.Version != ""
 	previousSSH, previousSuspicious, previousFailedServices := agent.FailedSSH24h, agent.SuspiciousCount, len(agent.FailedServices)
+	previousWebFailures := webFailureCount(agent.WebRuntimes, agent.WebSecurityChecks)
 	agent.Name, agent.Hostname, agent.OS, agent.Kernel, agent.Arch = hb.Name, hb.Hostname, hb.OS, hb.Kernel, hb.Arch
 	agent.Version, agent.FirewallBackend, agent.ApplyEnabled = hb.Version, hb.FirewallBackend, hb.ApplyEnabled
 	agent.CPUCount, agent.Load1, agent.MemoryUsedPct, agent.UptimeSeconds = hb.CPUCount, hb.Load1, hb.MemoryUsedPct, hb.UptimeSeconds
@@ -147,6 +148,7 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	agent.DiskUsedPct, agent.RebootRequired = hb.DiskUsedPct, hb.RebootRequired
 	agent.FailedSSHSources, agent.SuspiciousProcesses = hb.FailedSSHSources, hb.SuspiciousProcesses
 	agent.FirewallRules, agent.SecurityChecks, agent.FailedServices = hb.FirewallRules, hb.SecurityChecks, hb.FailedServices
+	agent.WebRuntimes, agent.WebSecurityChecks = hb.WebRuntimes, hb.WebSecurityChecks
 	agent.LastSeen, agent.Status = time.Now().UTC(), "online"
 	s.data.Agents[id] = agent
 	if hadHeartbeat && hb.FailedSSH24h >= previousSSH+10 {
@@ -158,7 +160,25 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	if len(hb.FailedServices) > 0 && previousFailedServices == 0 {
 		s.addEventLocked(model.Event{AgentID: id, Severity: "critical", Type: "system.failed_service", Message: "Systemd service failure detected", Metadata: map[string]any{"count": len(hb.FailedServices)}})
 	}
+	if current := webFailureCount(hb.WebRuntimes, hb.WebSecurityChecks); hadHeartbeat && current > previousWebFailures {
+		s.addEventLocked(model.Event{AgentID: id, Severity: "critical", Type: "web.runtime_risk", Message: "Web runtime security risk detected", Metadata: map[string]any{"findings": current}})
+	}
 	return s.persistLocked()
+}
+
+func webFailureCount(runtimes []model.WebRuntime, checks []model.SecurityCheck) int {
+	count := 0
+	for _, runtime := range runtimes {
+		if runtime.Status == "fail" {
+			count++
+		}
+	}
+	for _, check := range checks {
+		if check.Status == "fail" {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *Store) Agents() []model.Agent {
