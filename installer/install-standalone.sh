@@ -8,10 +8,11 @@ HTTPS_PORT="8443"
 APPLY=false
 ADMIN_USERNAME="${WARDEN_ADMIN_USERNAME:-admin}"
 ADMIN_PASSWORD="${MORROW_WARDEN_ADMIN_PASSWORD:-}"
+ARCHIVE=""
 
 usage() {
   cat <<'EOF'
-Usage: install-standalone.sh [--ip SERVER_IP] [--port 8443] [--version VERSION] [--apply]
+Usage: install-standalone.sh [--archive FILE.tar.gz] [--ip SERVER_IP] [--port 8443] [--version VERSION] [--apply]
 
 Installs the dashboard, local control plane and agent on one Ubuntu server.
 The generated admin password is printed once at the end.
@@ -20,6 +21,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --archive) ARCHIVE="${2:-}"; shift 2 ;;
     --ip) SERVER_IP="${2:-}"; shift 2 ;;
     --port) HTTPS_PORT="${2:-}"; shift 2 ;;
     --version) VERSION="${2:-}"; shift 2 ;;
@@ -56,9 +58,18 @@ BASE="https://github.com/${REPOSITORY}/releases/download/v${VERSION}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-echo "Downloading Morrow Warden Standalone v${VERSION}..."
-curl -fsSL --retry 3 "${BASE}/${ASSET}" -o "${TMP}/${ASSET}"
-curl -fsSL --retry 3 "${BASE}/${ASSET}.sha256" -o "${TMP}/${ASSET}.sha256"
+if [[ -n "$ARCHIVE" ]]; then
+  [[ -f "$ARCHIVE" ]] || { echo "Local archive not found: $ARCHIVE" >&2; exit 1; }
+  [[ -f "${ARCHIVE}.sha256" ]] || { echo "Checksum file not found: ${ARCHIVE}.sha256" >&2; exit 1; }
+  ASSET="$(basename "$ARCHIVE")"
+  cp "$ARCHIVE" "${TMP}/${ASSET}"
+  cp "${ARCHIVE}.sha256" "${TMP}/${ASSET}.sha256"
+  echo "Verifying local Morrow Warden package..."
+else
+  echo "Downloading Morrow Warden Standalone v${VERSION}..."
+  curl -fsSL --retry 3 "${BASE}/${ASSET}" -o "${TMP}/${ASSET}"
+  curl -fsSL --retry 3 "${BASE}/${ASSET}.sha256" -o "${TMP}/${ASSET}.sha256"
+fi
 (cd "$TMP" && sha256sum -c "${ASSET}.sha256")
 tar -xzf "${TMP}/${ASSET}" -C "$TMP"
 RELEASE_DIR="${TMP}/morrow-warden-standalone"

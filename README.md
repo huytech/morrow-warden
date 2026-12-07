@@ -53,6 +53,14 @@ curl -fsSL https://raw.githubusercontent.com/huytech/morrow-warden/main/installe
   | sudo bash -s -- --ip 203.0.113.10
 ```
 
+Before a GitHub release exists, copy the local archive, its `.sha256` file and `installer/install-standalone.sh` to the server, then run:
+
+```bash
+sudo bash install-standalone.sh \
+  --archive ./morrow-warden-standalone_0.1.0_linux_amd64.tar.gz \
+  --ip 203.0.113.10
+```
+
 Add `--apply` only after confirming that SSH and the dashboard are reachable. Without it, the agent reports data and dry-runs queued actions. The installer protects ports 22 and 8443, ships an isolated Node.js runtime under `/opt/morrow-warden`, generates a random admin password, and prints it once. Open `https://203.0.113.10:8443` and accept the first-visit warning for the self-signed IP certificate.
 
 Useful maintenance commands:
