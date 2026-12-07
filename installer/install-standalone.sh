@@ -324,5 +324,10 @@ else
   echo "Existing admin password was preserved."
 fi
 echo "The browser will show a certificate warning because this installation uses a self-signed IP certificate."
-echo "Firewall mode: $([[ "$APPLY" == true ]] && echo apply || echo observe-only)"
+ACTUAL_APPLY="$(python3 - "$AGENT_CONFIG" <<'PY'
+import json, sys
+print("apply" if json.load(open(sys.argv[1])).get("applyEnabled") else "observe-only")
+PY
+)"
+echo "Firewall mode: ${ACTUAL_APPLY}"
 echo "Reset password later: sudo morrow-warden-reset-password"
