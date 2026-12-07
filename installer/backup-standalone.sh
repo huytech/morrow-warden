@@ -9,8 +9,10 @@ ARCHIVE="${BACKUP_DIR}/morrow-warden-${STAMP}.tar.gz"
 items=()
 [[ -d /etc/morrow-warden ]] && items+=(etc/morrow-warden)
 [[ -d /var/lib/morrow-warden ]] && items+=(var/lib/morrow-warden)
-[[ -f /etc/nginx/sites-available/morrow-warden.conf ]] && items+=(etc/nginx/sites-available/morrow-warden.conf)
 [[ -f /etc/nginx/nginx.conf ]] && items+=(etc/nginx/nginx.conf)
+[[ -d /etc/nginx/sites-available ]] && items+=(etc/nginx/sites-available)
+[[ -f /etc/nginx/snippets/morrow-waf-error-page.conf ]] && items+=(etc/nginx/snippets/morrow-waf-error-page.conf)
+[[ -f /usr/share/morrow-warden/waf/__morrow_waf_blocked.html ]] && items+=(usr/share/morrow-warden/waf/__morrow_waf_blocked.html)
 [[ -f /etc/nginx/conf.d/morrow-waf.conf ]] && items+=(etc/nginx/conf.d/morrow-waf.conf)
 [[ -d /etc/nginx/modsec ]] && items+=(etc/nginx/modsec)
 if (( ${#items[@]} == 0 )); then

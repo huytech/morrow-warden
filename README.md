@@ -2,7 +2,7 @@
 
 Morrow Warden is a lightweight server security dashboard. Its default standalone mode installs the dashboard, local Go control plane and agent on one Ubuntu server. The agent reports host posture and executes narrowly scoped, temporary nftables actions.
 
-## Standalone 0.4.3
+## Standalone 0.4.4
 
 - Agent enrollment with a deployment token.
 - Heartbeats with load, memory, disk, uptime, listening ports and failed systemd services.
@@ -16,6 +16,8 @@ Morrow Warden is a lightweight server security dashboard. Its default standalone
 - Dedicated `/waf` admin page for enablement, Detection/Blocking mode, per-site coverage, paranoia levels and anomaly thresholds.
 - Compatibility tuning for trusted IP/CIDR values, global rule IDs and domain/path/target-specific exclusions without editing CRS source rules.
 - OWASP event log with domain, request path, source IP, matched rule IDs and Blocked/Detected outcome.
+- Self-contained Morrow Warden block page with incident ID, website and timestamp for CRS-denied requests.
+- One-command installation prepares and enables the default PHP-only Blocking policy at PL1 with anomaly threshold 5.
 - A narrow root helper applies WAF changes through a Unix socket and validates Nginx before reload.
 - Observe-only mode by default.
 - Temporary IPv4 and TCP-port blocks through a dedicated `inet morrow_warden` nftables table.
@@ -68,7 +70,7 @@ Before a GitHub release exists, copy the local archive, its `.sha256` file and `
 
 ```bash
 sudo bash install-standalone.sh \
-  --archive ./morrow-warden-standalone_0.4.3_linux_amd64.tar.gz \
+  --archive ./morrow-warden-standalone_0.4.4_linux_amd64.tar.gz \
   --ip 203.0.113.10
 ```
 

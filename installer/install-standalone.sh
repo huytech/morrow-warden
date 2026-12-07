@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.4.3}"
+VERSION="${WARDEN_VERSION:-0.4.4}"
 SERVER_IP=""
 HTTPS_PORT="8443"
 APPLY=false
@@ -73,7 +73,7 @@ fi
 (cd "$TMP" && sha256sum -c "${ASSET}.sha256")
 tar -xzf "${TMP}/${ASSET}" -C "$TMP"
 RELEASE_DIR="${TMP}/morrow-warden-standalone"
-[[ -x "${RELEASE_DIR}/morrow-warden-control-plane" && -x "${RELEASE_DIR}/morrow-warden-agent" && -x "${RELEASE_DIR}/runtime/node" && -x "${RELEASE_DIR}/morrow-warden-backup" && -x "${RELEASE_DIR}/morrow-warden-waf" && -x "${RELEASE_DIR}/morrow-warden-waf-helper" && -f "${RELEASE_DIR}/web/server.js" ]] || { echo "Release archive is incomplete." >&2; exit 1; }
+[[ -x "${RELEASE_DIR}/morrow-warden-control-plane" && -x "${RELEASE_DIR}/morrow-warden-agent" && -x "${RELEASE_DIR}/runtime/node" && -x "${RELEASE_DIR}/morrow-warden-backup" && -x "${RELEASE_DIR}/morrow-warden-waf" && -x "${RELEASE_DIR}/morrow-warden-waf-helper" && -f "${RELEASE_DIR}/waf-assets/__morrow_waf_blocked.html" && -f "${RELEASE_DIR}/web/server.js" ]] || { echo "Release archive is incomplete." >&2; exit 1; }
 
 if [[ -d /etc/morrow-warden || -d /var/lib/morrow-warden ]]; then
   BACKUP_PATH="$(bash "${RELEASE_DIR}/morrow-warden-backup")"
@@ -96,6 +96,8 @@ install -d -o morrow-warden -g morrow-warden -m 0750 /etc/morrow-warden /var/lib
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-control-plane" /usr/local/bin/morrow-warden-control-plane
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-agent" /usr/local/bin/morrow-warden-agent
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-waf-helper" /usr/local/bin/morrow-warden-waf-helper
+install -d -o root -g root -m 0755 /usr/share/morrow-warden/waf
+install -o root -g root -m 0644 "${RELEASE_DIR}/waf-assets/__morrow_waf_blocked.html" /usr/share/morrow-warden/waf/__morrow_waf_blocked.html
 install -o root -g root -m 0755 "${RELEASE_DIR}/runtime/node" /opt/morrow-warden/runtime/node
 rm -rf /opt/morrow-warden/web.next
 cp -a "${RELEASE_DIR}/web" /opt/morrow-warden/web.next

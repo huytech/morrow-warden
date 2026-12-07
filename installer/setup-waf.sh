@@ -19,12 +19,48 @@ rollback(){
  local b="${1:-$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%p\n' 2>/dev/null|sort|tail -n1)}"
  [[ -d "$b" ]] || die 'No WAF backup found.'
  cp -a "$b/nginx.conf" /etc/nginx/nginx.conf
+ [[ -d "$b/sites-available" ]] && cp -a "$b/sites-available/." /etc/nginx/sites-available/
  rm -rf "$MODSEC_DIR"; cp -a "$b/modsec" "$MODSEC_DIR"
  rm -f "$PREFIX"/lib/libmodsecurity.so "$PREFIX"/lib/libmodsecurity.so.3 "$PREFIX"/lib/libmodsecurity.so.3.*
  cp -a "$b/lib/." "$PREFIX/lib/"
  [[ -f "$b/morrow-waf.conf" ]] && cp -a "$b/morrow-waf.conf" "$WAF_CONF" || rm -f "$WAF_CONF"
  [[ -f "$b/waf.json" ]] && cp -a "$b/waf.json" "$STATUS" || rm -f "$STATUS"
  nginx -t; systemctl reload nginx; log "Rolled back $b"
+}
+install_block_page(){
+ [[ -f /usr/share/morrow-warden/waf/__morrow_waf_blocked.html ]] || return 0
+ install -d -m0755 /etc/nginx/snippets
+ cat >/etc/nginx/snippets/morrow-waf-error-page.conf <<'EOF'
+error_page 418 =403 /__morrow_waf_blocked.html;
+location = /__morrow_waf_blocked.html {
+    internal;
+    modsecurity off;
+    root /usr/share/morrow-warden/waf;
+    ssi on;
+    default_type text/html;
+    charset utf-8;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'" always;
+}
+EOF
+ python3 - <<'PY'
+from pathlib import Path
+import re
+include='    include /etc/nginx/snippets/morrow-waf-error-page.conf;'
+for enabled in Path('/etc/nginx/sites-enabled').glob('*'):
+    try: target=enabled.resolve(strict=True)
+    except Exception: continue
+    if target.name=='morrow-warden.conf': continue
+    try: text=target.read_text()
+    except Exception: continue
+    if 'morrow-waf-error-page.conf' in text or not re.search(r'(?m)^\s*server\s*\{',text): continue
+    lines=[]
+    for line in text.splitlines():
+        lines.append(line)
+        if re.match(r'^\s*server\s*\{\s*$',line): lines.append(include)
+    target.write_text('\n'.join(lines)+'\n')
+PY
 }
 case "$ACTION" in rollback) rollback "${2:-}"; exit;; status) [[ -f "$STATUS" ]]&&cat "$STATUS"||echo '{"installed":false}'; exit;; prepare) :;; *) die 'Use prepare, status or rollback';; esac
 if [[ -f "$STATUS" ]] && python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
@@ -45,6 +81,9 @@ for k,v in defaults.items(): d.setdefault(k,v)
 json.dump(d,open(p,'w'),indent=2); open(p,'a').write('\n')
 PY
   chown root:morrow-warden "$STATUS"; chmod 0640 "$STATUS"
+  install_block_page
+  nginx -t
+  systemctl reload nginx
   log "WAF components already prepared; policy schema updated."
   exit 0
 fi
@@ -61,7 +100,7 @@ git clone -q --depth 1 --branch "v$MODSECURITY_VERSION" --recursive https://gith
 log "Fetching OWASP CRS $CRS_VERSION..."
 git clone -q --depth 1 --branch "v$CRS_VERSION" https://github.com/coreruleset/coreruleset.git "$TMP/crs"
 install -d -m0700 "$BACKUP_ROOT"; B="$BACKUP_ROOT/$(date -u +%Y%m%dT%H%M%SZ)"; install -d -m0700 "$B/lib"
-cp -a /etc/nginx/nginx.conf "$B/nginx.conf"; cp -a "$MODSEC_DIR" "$B/modsec"; cp -a "$PREFIX"/lib/libmodsecurity.so* "$B/lib/"
+cp -a /etc/nginx/nginx.conf "$B/nginx.conf"; cp -a /etc/nginx/sites-available "$B/sites-available"; cp -a "$MODSEC_DIR" "$B/modsec"; cp -a "$PREFIX"/lib/libmodsecurity.so* "$B/lib/"
 [[ -f "$WAF_CONF" ]]&&cp -a "$WAF_CONF" "$B/morrow-waf.conf"; [[ -f "$STATUS" ]]&&cp -a "$STATUS" "$B/waf.json"
 fail(){ rc=$?; trap - ERR; log 'Prepare failed; restoring backup.'; rollback "$B"||true; exit $rc; }; trap fail ERR
 (cd "$TMP/ModSecurity"; make install >/dev/null)
@@ -72,16 +111,33 @@ python3 - "$MODSEC_DIR/modsecurity.conf" <<'PY'
 from pathlib import Path
 import re,sys
 p=Path(sys.argv[1]); s=p.read_text()
-vals={'SecRuleEngine':'DetectionOnly','SecRequestBodyLimit':'134217728','SecRequestBodyNoFilesLimit':'1048576','SecRequestBodyLimitAction':'ProcessPartial','SecResponseBodyAccess':'Off','SecTmpDir':'/var/cache/modsecurity/tmp','SecDataDir':'/var/cache/modsecurity/data','SecAuditEngine':'RelevantOnly','SecAuditLogType':'Concurrent','SecAuditLog':'/var/log/modsecurity/audit-index.log','SecAuditLogStorageDir':'/var/log/modsecurity/audit','SecUnicodeMapFile':'/etc/nginx/modsec/unicode.mapping 20127'}
+vals={'SecRuleEngine':'On','SecRequestBodyLimit':'134217728','SecRequestBodyNoFilesLimit':'1048576','SecRequestBodyLimitAction':'ProcessPartial','SecResponseBodyAccess':'Off','SecTmpDir':'/var/cache/modsecurity/tmp','SecDataDir':'/var/cache/modsecurity/data','SecAuditEngine':'RelevantOnly','SecAuditLogType':'Concurrent','SecAuditLog':'/var/log/modsecurity/audit-index.log','SecAuditLogStorageDir':'/var/log/modsecurity/audit','SecUnicodeMapFile':'/etc/nginx/modsec/unicode.mapping 20127'}
 for k,v in vals.items():
  q=re.compile(rf'^[#;]?\s*{re.escape(k)}\s+.*$',re.M); s=q.sub(f'{k} {v}',s,count=1) if q.search(s) else s+f'\n{k} {v}\n'
 p.write_text(s)
 PY
+python3 - "$MODSEC_DIR/morrow-enabled-hosts.data" <<'PY'
+from pathlib import Path
+import re,sys
+values=set(); pattern=re.compile(r'(?m)^\s*server_name\s+([^;#]+)')
+for enabled in Path('/etc/nginx/sites-enabled').glob('*'):
+ try: text=enabled.resolve(strict=True).read_text()
+ except Exception: continue
+ if 'fastcgi_pass' not in text or 'php' not in text.lower(): continue
+ for match in pattern.finditer(text):
+  for host in match.group(1).split():
+   if host not in ('','_','localhost') and '$' not in host: values.add(host)
+Path(sys.argv[1]).write_text('\n'.join(sorted(values))+'\n')
+PY
 cat >"$MODSEC_DIR/morrow-overrides.conf" <<'EOF'
 SecAction "id:1001001,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=1,setvar:tx.executing_paranoia_level=1"
-SecAction "id:1001002,phase:1,pass,nolog,t:none,setvar:tx.inbound_anomaly_score_threshold=5"
+SecAction "id:1001002,phase:1,pass,nolog,t:none,setvar:tx.inbound_anomaly_score_threshold=5,setvar:tx.outbound_anomaly_score_threshold=4"
+SecRule SERVER_NAME "!@pmFromFile /etc/nginx/modsec/morrow-enabled-hosts.data" "id:1001004,phase:1,pass,nolog,ctl:ruleEngine=Off"
 EOF
-touch "$MODSEC_DIR/morrow-after.conf" "$MODSEC_DIR/morrow-enabled-hosts.data"
+cat >"$MODSEC_DIR/morrow-after.conf" <<'EOF'
+SecRuleUpdateActionById 949110 "deny,status:418"
+SecRuleUpdateActionById 949111 "deny,status:418"
+EOF
 cat >"$MODSEC_DIR/main.conf" <<EOF
 Include $MODSEC_DIR/modsecurity.conf
 Include $MODSEC_DIR/coreruleset/crs-setup.conf
@@ -105,16 +161,18 @@ p.write_text('\n'.join(a)+'\n')
 PY
 cat >"$WAF_CONF" <<EOF
 # Managed by Morrow Warden
-modsecurity off;
+modsecurity on;
 modsecurity_rules_file $MODSEC_DIR/main.conf;
 EOF
 install -d -o morrow-warden -g morrow-warden -m0750 /etc/morrow-warden
 python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
 import json,sys
 from datetime import datetime,timezone
-json.dump({'installed':True,'engine':sys.argv[2],'crs':sys.argv[3],'enabled':False,'mode':'detection','scope':'all','sites':[],'paranoiaLevel':1,'inboundThreshold':5,'outboundThreshold':4,'requestBodyLimitMb':128,'responseInspection':False,'auditLogging':True,'trustedIps':[],'excludedRuleIds':[],'exclusions':[],'updatedAt':datetime.now(timezone.utc).isoformat()},open(sys.argv[1],'w'),indent=2); open(sys.argv[1],'a').write('\n')
+sites=[line.strip() for line in open('/etc/nginx/modsec/morrow-enabled-hosts.data') if line.strip()]
+json.dump({'installed':True,'engine':sys.argv[2],'crs':sys.argv[3],'enabled':True,'mode':'blocking','scope':'php','sites':sites,'paranoiaLevel':1,'inboundThreshold':5,'outboundThreshold':4,'requestBodyLimitMb':128,'responseInspection':False,'auditLogging':True,'trustedIps':[],'excludedRuleIds':[],'exclusions':[],'updatedAt':datetime.now(timezone.utc).isoformat()},open(sys.argv[1],'w'),indent=2); open(sys.argv[1],'a').write('\n')
 PY
 chown root:morrow-warden "$STATUS"; chmod 0640 "$STATUS"
+install_block_page
 nginx -t; systemctl reload nginx; trap - ERR
 log "Prepared ModSecurity $MODSECURITY_VERSION and OWASP CRS $CRS_VERSION (disabled)."
 log "Backup: $B"

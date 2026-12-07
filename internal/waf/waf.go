@@ -201,13 +201,13 @@ func ApplyLocal(config model.WAFConfig) (string, error) {
 		return "", err
 	}
 
-	after := ""
+	after := "SecRuleUpdateActionById 949110 \"deny,status:418\"\nSecRuleUpdateActionById 949111 \"deny,status:418\"\n"
 	if len(config.ExcludedRuleIDs) > 0 {
 		ids := make([]string, 0, len(config.ExcludedRuleIDs))
 		for _, id := range config.ExcludedRuleIDs {
 			ids = append(ids, strconv.Itoa(id))
 		}
-		after = "SecRuleRemoveById " + strings.Join(ids, " ") + "\n"
+		after += "SecRuleRemoveById " + strings.Join(ids, " ") + "\n"
 	}
 	if err := atomicWrite(afterPath, []byte(after), 0o640); err != nil {
 		restore()

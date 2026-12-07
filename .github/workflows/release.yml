@@ -48,11 +48,12 @@ jobs:
           tar -czf "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz" morrow-warden-agent
           sha256sum "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz" > "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz.sha256"
 
-          mkdir -p morrow-warden-standalone/web morrow-warden-standalone/systemd morrow-warden-standalone/runtime
+          mkdir -p morrow-warden-standalone/web morrow-warden-standalone/systemd morrow-warden-standalone/runtime morrow-warden-standalone/waf-assets
           go build -trimpath -ldflags="-s -w" -o morrow-warden-standalone/morrow-warden-control-plane ./cmd/control-plane
           go build -trimpath -ldflags="-s -w" -o morrow-warden-standalone/morrow-warden-waf-helper ./cmd/waf-helper
           cp morrow-warden-agent morrow-warden-standalone/morrow-warden-agent
           cp LICENSE morrow-warden-standalone/LICENSE
+          cp assets/waf-blocked.html morrow-warden-standalone/waf-assets/__morrow_waf_blocked.html
           cp -a web/.next/standalone/. morrow-warden-standalone/web/
           cp deploy/morrow-warden-control-plane.service deploy/morrow-warden-web.service deploy/morrow-warden-agent.service deploy/morrow-warden-waf-helper.service morrow-warden-standalone/systemd/
           cp installer/reset-admin-password.sh morrow-warden-standalone/morrow-warden-reset-password
