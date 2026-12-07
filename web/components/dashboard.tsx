@@ -7,7 +7,6 @@ import {
   ShieldCheck, TerminalSquare, TriangleAlert, Wifi, Wrench, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 
 type Port = { protocol: string; address: string; port: number; process?: string };
 type SSHSource = { ip: string; attempts: number };
@@ -33,6 +32,8 @@ export type View = "overview" | "agents" | "threats" | "firewall" | "system" | "
 type ActionInput = { type: string; target: string; ttlSeconds: number };
 
 const emptyOverview: Overview = { totalAgents: 0, onlineAgents: 0, openPorts: 0, failedSsh24h: 0, suspiciousSignals: 0, averageMemory: 0 };
+const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", system: "/system", events: "/activity" };
+const viewsByPath = Object.fromEntries(Object.entries(routes).map(([view, path]) => [path, view])) as Record<string, View>;
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/warden/${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) }, cache: "no-store" });
@@ -70,7 +71,6 @@ function checkIcon(status: SecurityCheck["status"]) {
 }
 
 export function Dashboard({ standalone, username, initialView }: { standalone: boolean; username: string; initialView: View }) {
-  const router = useRouter();
   const [overview, setOverview] = useState(emptyOverview);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -99,6 +99,15 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
   }, []);
 
   useEffect(() => { setView(initialView); }, [initialView]);
+  useEffect(() => {
+    const restoreView = () => {
+      const next = viewsByPath[window.location.pathname];
+      if (next) setView(next);
+      setMobileNav(false);
+    };
+    window.addEventListener("popstate", restoreView);
+    return () => window.removeEventListener("popstate", restoreView);
+  }, []);
   useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 10000); return () => clearInterval(timer); }, [refresh]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(timer); }, [notice]);
 
@@ -134,11 +143,10 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
     { id: "events" as const, label: "Activity", icon: Activity, count: events.length },
   ];
 
-  const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", system: "/system", events: "/activity" };
   function navigate(next: View) {
     setView(next);
     setMobileNav(false);
-    router.push(routes[next]);
+    if (window.location.pathname !== routes[next]) window.history.pushState({}, "", routes[next]);
   }
 
   async function signOut() {
