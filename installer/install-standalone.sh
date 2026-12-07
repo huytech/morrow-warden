@@ -86,7 +86,7 @@ command -v nft >/dev/null 2>&1 || packages+=(nftables)
 command -v openssl >/dev/null 2>&1 || packages+=(openssl)
 command -v python3 >/dev/null 2>&1 || packages+=(python3)
 if (( ${#packages[@]} > 0 )); then
-  apt-get update -qq --allow-releaseinfo-change
+  apt-get update -qq --allow-releaseinfo-change --allow-releaseinfo-change-label
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${packages[@]}"
 fi
 id morrow-warden >/dev/null 2>&1 || useradd --system --home /var/lib/morrow-warden --shell /usr/sbin/nologin morrow-warden
