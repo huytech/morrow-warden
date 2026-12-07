@@ -497,3 +497,18 @@ td:last-child svg { width: 15px; }
 .waf-result.blocked { background: var(--red-soft); color: var(--red); }
 .waf-result.detected { background: var(--amber-soft); color: #8a6212; }
 @media (max-width: 760px) { .waf-log-heading, .waf-log-tools { align-items: stretch; flex-direction: column; } .waf-log-tools .search { width: 100%; } }
+
+.waf-log-table { overflow-x: hidden; }
+.waf-log-table table { width: 100%; table-layout: fixed; }
+.waf-log-table .waf-col-time { width: 145px; }
+.waf-log-table .waf-col-request { width: auto; }
+.waf-log-table .waf-col-source { width: 125px; }
+.waf-log-table .waf-col-rules { width: 105px; }
+.waf-log-table .waf-col-result { width: 88px; }
+.waf-log-table th, .waf-log-table td { min-width: 0; overflow: hidden; white-space: normal; }
+.waf-log-table td:nth-child(2) { min-width: 0; }
+.waf-log-table td b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.waf-log-table td small { display: -webkit-box; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-word; }
+.waf-log-table td p { display: -webkit-box; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-word; }
+.waf-log-table td code, .waf-log-table .rule-ids { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) { .waf-log-table .waf-col-time { width: 112px; } .waf-log-table .waf-col-source { width: 90px; } .waf-log-table .waf-col-rules { width: 74px; } .waf-log-table .waf-col-result { width: 74px; } .waf-log-table th, .waf-log-table td { padding-left: 8px; padding-right: 8px; } }
