@@ -3,6 +3,7 @@ set -Eeuo pipefail
 MODSECURITY_VERSION="${MORROW_MODSECURITY_VERSION:-3.0.17}"
 CRS_VERSION="${MORROW_CRS_VERSION:-4.31.0}"
 PCRE2_VERSION="${MORROW_PCRE2_VERSION:-10.42}"
+CONNECTOR_VERSION="${MORROW_MODSECURITY_NGINX_VERSION:-1.0.4}"
 ACTION="${1:-prepare}"
 BACKUP_ROOT=/var/backups/morrow-warden-waf
 MODULE=/etc/nginx/modules/ngx_http_modsecurity_module.so
@@ -14,15 +15,15 @@ log(){ printf '[Morrow WAF] %s\n' "$*"; }
 die(){ printf '[Morrow WAF] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die 'Run as root.'
 command -v nginx >/dev/null || die 'Nginx is required.'
-[[ -f "$MODULE" ]] || die "Compatible module missing: $MODULE"
 rollback(){
  local b="${1:-$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%p\n' 2>/dev/null|sort|tail -n1)}"
  [[ -d "$b" ]] || die 'No WAF backup found.'
  cp -a "$b/nginx.conf" /etc/nginx/nginx.conf
+ if [[ -f "$b/ngx_http_modsecurity_module.so" ]]; then cp -a "$b/ngx_http_modsecurity_module.so" "$MODULE"; elif [[ -f "$b/module.absent" ]]; then rm -f "$MODULE"; fi
  [[ -d "$b/sites-available" ]] && cp -a "$b/sites-available/." /etc/nginx/sites-available/
- rm -rf "$MODSEC_DIR"; cp -a "$b/modsec" "$MODSEC_DIR"
+ rm -rf "$MODSEC_DIR"; if [[ -d "$b/modsec" ]]; then cp -a "$b/modsec" "$MODSEC_DIR"; fi
  rm -f "$PREFIX"/lib/libmodsecurity.so "$PREFIX"/lib/libmodsecurity.so.3 "$PREFIX"/lib/libmodsecurity.so.3.*
- cp -a "$b/lib/." "$PREFIX/lib/"
+ if compgen -G "$b/lib/libmodsecurity.so*" >/dev/null; then install -d -m0755 "$PREFIX/lib"; cp -a "$b/lib/." "$PREFIX/lib/"; fi
  [[ -f "$b/morrow-waf.conf" ]] && cp -a "$b/morrow-waf.conf" "$WAF_CONF" || rm -f "$WAF_CONF"
  [[ -f "$b/waf.json" ]] && cp -a "$b/waf.json" "$STATUS" || rm -f "$STATUS"
  nginx -t; systemctl reload nginx; log "Rolled back $b"
@@ -63,7 +64,7 @@ for enabled in Path('/etc/nginx/sites-enabled').glob('*'):
 PY
 }
 case "$ACTION" in rollback) rollback "${2:-}"; exit;; status) [[ -f "$STATUS" ]]&&cat "$STATUS"||echo '{"installed":false}'; exit;; prepare) :;; *) die 'Use prepare, status or rollback';; esac
-if [[ -f "$STATUS" ]] && python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
+if [[ -f "$MODULE" && -f "$STATUS" ]] && python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
 import json,sys
 try:
  d=json.load(open(sys.argv[1])); ok=d.get('installed') and d.get('engine')==sys.argv[2] and d.get('crs')==sys.argv[3]
@@ -100,10 +101,25 @@ git clone -q --depth 1 --branch "v$MODSECURITY_VERSION" --recursive https://gith
 log "Fetching OWASP CRS $CRS_VERSION..."
 git clone -q --depth 1 --branch "v$CRS_VERSION" https://github.com/coreruleset/coreruleset.git "$TMP/crs"
 install -d -m0700 "$BACKUP_ROOT"; B="$BACKUP_ROOT/$(date -u +%Y%m%dT%H%M%SZ)"; install -d -m0700 "$B/lib"
-cp -a /etc/nginx/nginx.conf "$B/nginx.conf"; cp -a /etc/nginx/sites-available "$B/sites-available"; cp -a "$MODSEC_DIR" "$B/modsec"; cp -a "$PREFIX"/lib/libmodsecurity.so* "$B/lib/"
+cp -a /etc/nginx/nginx.conf "$B/nginx.conf"; cp -a /etc/nginx/sites-available "$B/sites-available"; if [[ -f "$MODULE" ]]; then cp -a "$MODULE" "$B/ngx_http_modsecurity_module.so"; else touch "$B/module.absent"; fi; if [[ -d "$MODSEC_DIR" ]]; then cp -a "$MODSEC_DIR" "$B/modsec"; fi; if compgen -G "$PREFIX/lib/libmodsecurity.so*" >/dev/null; then cp -a "$PREFIX"/lib/libmodsecurity.so* "$B/lib/"; fi
 [[ -f "$WAF_CONF" ]]&&cp -a "$WAF_CONF" "$B/morrow-waf.conf"; [[ -f "$STATUS" ]]&&cp -a "$STATUS" "$B/waf.json"
 fail(){ rc=$?; trap - ERR; log 'Prepare failed; restoring backup.'; rollback "$B"||true; exit $rc; }; trap fail ERR
 (cd "$TMP/ModSecurity"; make install >/dev/null)
+if [[ ! -f "$MODULE" ]]; then
+  NGINX_VERSION="$(nginx -v 2>&1 | sed -n 's#nginx version: nginx/##p' | awk '{print $1}')"
+  [[ -n "$NGINX_VERSION" ]] || die "Could not determine the installed Nginx version."
+  log "Building ModSecurity-nginx $CONNECTOR_VERSION for Nginx $NGINX_VERSION..."
+  git clone -q --depth 1 --branch "v$CONNECTOR_VERSION" https://github.com/owasp-modsecurity/ModSecurity-nginx.git "$TMP/ModSecurity-nginx"
+  curl -fsSL --retry 3 "https://nginx.org/download/nginx-$NGINX_VERSION.tar.gz" -o "$TMP/nginx.tar.gz"
+  tar -xzf "$TMP/nginx.tar.gz" -C "$TMP"
+  (
+    cd "$TMP/nginx-$NGINX_VERSION"
+    PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" LDFLAGS="-Wl,-rpath,$PREFIX/lib" ./configure --with-compat --add-dynamic-module="$TMP/ModSecurity-nginx" >/dev/null
+    make -j2 modules >/dev/null
+  )
+  install -d -m0755 "$(dirname "$MODULE")"
+  install -o root -g root -m0755 "$TMP/nginx-$NGINX_VERSION/objs/ngx_http_modsecurity_module.so" "$MODULE"
+fi
 rm -rf "$MODSEC_DIR/coreruleset"; install -d -m0755 "$MODSEC_DIR/coreruleset"; cp -a "$TMP/crs/." "$MODSEC_DIR/coreruleset/"
 cp "$MODSEC_DIR/coreruleset/crs-setup.conf.example" "$MODSEC_DIR/coreruleset/crs-setup.conf"
 cp "$TMP/ModSecurity/modsecurity.conf-recommended" "$MODSEC_DIR/modsecurity.conf"; cp "$TMP/ModSecurity/unicode.mapping" "$MODSEC_DIR/unicode.mapping"

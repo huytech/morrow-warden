@@ -22,8 +22,10 @@ var sshSourcePattern = regexp.MustCompile(`\bfrom\s+((?:\d{1,3}\.){3}\d{1,3})\b`
 var nftElementPattern = regexp.MustCompile(`(?m)([0-9a-fA-F:.]+|\d+)\s+timeout\s+[^\s,}]+(?:\s+expires\s+([^\s,}]+))?`)
 
 type Collector struct {
-	lastSlow time.Time
-	slow     model.Heartbeat
+	lastSlow  time.Time
+	slow      model.Heartbeat
+	lastWAF   time.Time
+	wafEvents []model.WAFEvent
 }
 
 func NewCollector() *Collector { return &Collector{} }
@@ -64,9 +66,13 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		hb.FailedServices = append([]model.ServiceStatus(nil), c.slow.FailedServices...)
 		hb.WebRuntimes = append([]model.WebRuntime(nil), c.slow.WebRuntimes...)
 		hb.WebSecurityChecks = append([]model.SecurityCheck(nil), c.slow.WebSecurityChecks...)
-		hb.WAFEvents = append([]model.WAFEvent(nil), c.slow.WAFEvents...)
 	}
 	hb.WAF = collectWAFStatus()
+	if c.lastWAF.IsZero() || time.Since(c.lastWAF) >= 10*time.Second {
+		c.wafEvents = collectWAFEvents()
+		c.lastWAF = time.Now()
+	}
+	hb.WAFEvents = append([]model.WAFEvent(nil), c.wafEvents...)
 	return hb
 }
 
@@ -134,7 +140,6 @@ func collectLinuxSlow(hb *model.Heartbeat) {
 	hb.SecurityChecks = collectSecurityChecks(*hb)
 	hb.WebRuntimes = collectWebRuntimes()
 	hb.WebSecurityChecks = collectWebSecurityChecks(hb.WebRuntimes, hb.OpenPorts)
-	hb.WAFEvents = collectWAFEvents()
 }
 
 func commandOutput(timeout time.Duration, name string, args ...string) ([]byte, error) {
