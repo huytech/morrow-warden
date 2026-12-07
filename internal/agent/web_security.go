@@ -273,16 +273,22 @@ func phpPoolChecks(minor string) []model.SecurityCheck {
 }
 
 func collectWAFStatus() *model.WAFStatus {
+	defaults := model.WAFStatus{Installed: false, Mode: "detection", Scope: "all", ParanoiaLevel: 1, InboundThreshold: 5, OutboundThreshold: 4, RequestBodyLimitMB: 128, AuditLogging: true}
 	raw, err := os.ReadFile("/etc/morrow-warden/waf.json")
 	if err != nil {
-		return &model.WAFStatus{Installed: false, Mode: "detection", ParanoiaLevel: 1, InboundThreshold: 5}
+		defaults.AvailableSites = collectPHPSites()
+		return &defaults
 	}
 	var status model.WAFStatus
 	if json.Unmarshal(raw, &status) != nil {
-		return &model.WAFStatus{Installed: false, Mode: "detection", ParanoiaLevel: 1, InboundThreshold: 5}
+		defaults.AvailableSites = collectPHPSites()
+		return &defaults
 	}
 	if status.Mode == "" {
 		status.Mode = "detection"
+	}
+	if status.Scope == "" {
+		status.Scope = "all"
 	}
 	if status.ParanoiaLevel == 0 {
 		status.ParanoiaLevel = 1
@@ -290,5 +296,38 @@ func collectWAFStatus() *model.WAFStatus {
 	if status.InboundThreshold == 0 {
 		status.InboundThreshold = 5
 	}
+	if status.OutboundThreshold == 0 {
+		status.OutboundThreshold = 4
+	}
+	if status.RequestBodyLimitMB == 0 {
+		status.RequestBodyLimitMB = 128
+	}
+	status.AvailableSites = collectPHPSites()
 	return &status
+}
+
+func collectPHPSites() []string {
+	values := map[string]bool{}
+	paths, _ := filepath.Glob("/etc/nginx/sites-enabled/*")
+	serverName := regexp.MustCompile(`(?m)^\s*server_name\s+([^;#]+)`)
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(raw), "fastcgi_pass") || !strings.Contains(strings.ToLower(string(raw)), "php") {
+			continue
+		}
+		for _, match := range serverName.FindAllStringSubmatch(string(raw), -1) {
+			for _, host := range strings.Fields(match[1]) {
+				host = strings.TrimSpace(host)
+				if host != "" && host != "_" && host != "localhost" && !strings.Contains(host, "$") {
+					values[host] = true
+				}
+			}
+		}
+	}
+	result := make([]string, 0, len(values))
+	for host := range values {
+		result = append(result, host)
+	}
+	sort.Strings(result)
+	return result
 }

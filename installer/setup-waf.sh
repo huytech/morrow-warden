@@ -30,11 +30,24 @@ case "$ACTION" in rollback) rollback "${2:-}"; exit;; status) [[ -f "$STATUS" ]]
 if [[ -f "$STATUS" ]] && python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
 import json,sys
 try:
- d=json.load(open(sys.argv[1])); ok=d.get('installed') and d.get('engine')==sys.argv[2] and d.get('crs')==sys.argv[3] and all(k in d for k in ('enabled','mode','paranoiaLevel','inboundThreshold'))
+ d=json.load(open(sys.argv[1])); ok=d.get('installed') and d.get('engine')==sys.argv[2] and d.get('crs')==sys.argv[3]
 except Exception: ok=False
 raise SystemExit(0 if ok else 1)
 PY
-then log "WAF components already prepared."; exit 0; fi
+then
+  touch "$MODSEC_DIR/morrow-after.conf" "$MODSEC_DIR/morrow-enabled-hosts.data"
+  grep -q 'morrow-after.conf' "$MODSEC_DIR/main.conf" || printf 'Include %s/morrow-after.conf\n' "$MODSEC_DIR" >> "$MODSEC_DIR/main.conf"
+  python3 - "$STATUS" <<'PY'
+import json,sys
+p=sys.argv[1]; d=json.load(open(p))
+defaults={'scope':'all','sites':[],'paranoiaLevel':1,'inboundThreshold':5,'outboundThreshold':4,'requestBodyLimitMb':128,'responseInspection':False,'auditLogging':True,'trustedIps':[],'excludedRuleIds':[],'exclusions':[]}
+for k,v in defaults.items(): d.setdefault(k,v)
+json.dump(d,open(p,'w'),indent=2); open(p,'a').write('\n')
+PY
+  chown root:morrow-warden "$STATUS"; chmod 0640 "$STATUS"
+  log "WAF components already prepared; policy schema updated."
+  exit 0
+fi
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 log 'Installing isolated build prerequisites...'
 apt-get update -qq --allow-releaseinfo-change --allow-releaseinfo-change-label
@@ -68,11 +81,13 @@ cat >"$MODSEC_DIR/morrow-overrides.conf" <<'EOF'
 SecAction "id:1001001,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=1,setvar:tx.executing_paranoia_level=1"
 SecAction "id:1001002,phase:1,pass,nolog,t:none,setvar:tx.inbound_anomaly_score_threshold=5"
 EOF
+touch "$MODSEC_DIR/morrow-after.conf" "$MODSEC_DIR/morrow-enabled-hosts.data"
 cat >"$MODSEC_DIR/main.conf" <<EOF
 Include $MODSEC_DIR/modsecurity.conf
 Include $MODSEC_DIR/coreruleset/crs-setup.conf
 Include $MODSEC_DIR/morrow-overrides.conf
 Include $MODSEC_DIR/coreruleset/rules/*.conf
+Include $MODSEC_DIR/morrow-after.conf
 EOF
 install -d -o www-data -g adm -m0750 /var/log/modsecurity /var/log/modsecurity/audit
 install -d -o www-data -g www-data -m0750 /var/cache/modsecurity/tmp /var/cache/modsecurity/data
@@ -95,7 +110,7 @@ install -d -o morrow-warden -g morrow-warden -m0750 /etc/morrow-warden
 python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
 import json,sys
 from datetime import datetime,timezone
-json.dump({'installed':True,'engine':sys.argv[2],'crs':sys.argv[3],'enabled':False,'mode':'detection','paranoiaLevel':1,'inboundThreshold':5,'updatedAt':datetime.now(timezone.utc).isoformat()},open(sys.argv[1],'w'),indent=2); open(sys.argv[1],'a').write('\n')
+json.dump({'installed':True,'engine':sys.argv[2],'crs':sys.argv[3],'enabled':False,'mode':'detection','scope':'all','sites':[],'paranoiaLevel':1,'inboundThreshold':5,'outboundThreshold':4,'requestBodyLimitMb':128,'responseInspection':False,'auditLogging':True,'trustedIps':[],'excludedRuleIds':[],'exclusions':[],'updatedAt':datetime.now(timezone.utc).isoformat()},open(sys.argv[1],'w'),indent=2); open(sys.argv[1],'a').write('\n')
 PY
 chown root:morrow-warden "$STATUS"; chmod 0640 "$STATUS"
 nginx -t; systemctl reload nginx; trap - ERR

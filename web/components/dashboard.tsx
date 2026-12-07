@@ -15,7 +15,8 @@ type FirewallRule = { kind: "ip" | "port"; target: string; expiresIn?: string };
 type SecurityCheck = { id: string; title: string; status: "pass" | "warn" | "fail"; detail: string };
 type ServiceStatus = { name: string; state: string; description?: string };
 type WebRuntime = { kind: string; version: string; status: "pass" | "warn" | "fail"; detail: string; service?: string; path?: string };
-type WAFStatus = { installed: boolean; engine?: string; crs?: string; enabled: boolean; mode?: "detection" | "blocking"; paranoiaLevel?: number; inboundThreshold?: number; updatedAt?: string };
+type WAFExclusion = { host: string; path?: string; ruleIds: number[]; target?: string };
+type WAFStatus = { installed: boolean; engine?: string; crs?: string; enabled: boolean; mode?: "detection" | "blocking"; scope?: "all" | "php" | "selected"; sites?: string[]; availableSites?: string[]; paranoiaLevel?: number; inboundThreshold?: number; outboundThreshold?: number; requestBodyLimitMb?: number; responseInspection?: boolean; auditLogging?: boolean; trustedIps?: string[]; excludedRuleIds?: number[]; exclusions?: WAFExclusion[]; updatedAt?: string };
 type Agent = {
   id: string; name: string; hostname: string; os: string; kernel: string; arch: string;
   version: string; firewallBackend: string; applyEnabled: boolean; cpuCount: number;
@@ -30,11 +31,11 @@ type Overview = { totalAgents: number; onlineAgents: number; openPorts: number; 
 type EventItem = { id: string; agentId?: string; severity: string; type: string; message: string; metadata?: Record<string, unknown>; createdAt: string };
 type ActionItem = { id: string; agentId: string; type: string; target: string; status: "queued" | "running" };
 type DashboardSnapshot = { overview: Overview; agents: Agent[]; events: EventItem[]; actions: ActionItem[] };
-export type View = "overview" | "agents" | "threats" | "firewall" | "web" | "system" | "events";
+export type View = "overview" | "agents" | "threats" | "firewall" | "waf" | "web" | "system" | "events";
 type ActionInput = { type: string; target: string; ttlSeconds: number };
 
 const emptyOverview: Overview = { totalAgents: 0, onlineAgents: 0, openPorts: 0, failedSsh24h: 0, suspiciousSignals: 0, averageMemory: 0 };
-const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", web: "/web-security", system: "/system", events: "/activity" };
+const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", waf: "/waf", web: "/web-security", system: "/system", events: "/activity" };
 const viewsByPath = Object.fromEntries(Object.entries(routes).map(([view, path]) => [path, view])) as Record<string, View>;
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -141,6 +142,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
     ...(!standalone ? [{ id: "agents" as const, label: "Servers", icon: Server }] : []),
     { id: "threats" as const, label: "Threats", icon: ShieldAlert, count: overview.failedSsh24h + overview.suspiciousSignals },
     { id: "firewall" as const, label: "Firewall", icon: Flame, count: primary?.firewallRules?.length || 0 },
+    { id: "waf" as const, label: "Web WAF", icon: ShieldCheck },
     { id: "web" as const, label: "Web security", icon: Code2, count: (primary?.webRuntimes?.filter(runtime => runtime.status !== "pass").length || 0) + (primary?.webSecurityChecks?.filter(check => check.status !== "pass").length || 0) },
     { id: "system" as const, label: "System", icon: Cpu },
     { id: "events" as const, label: "Activity", icon: Activity, count: events.length },
@@ -162,6 +164,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
     agents: standalone ? "This server" : "Managed servers",
     threats: "Threat intelligence",
     firewall: "Firewall controls",
+    waf: "Web application firewall",
     web: "PHP and Next.js security",
     system: "System posture",
     events: "Activity log",
@@ -195,7 +198,8 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
         {view === "agents" ? <AgentsPage agents={visibleAgents} query={query} setQuery={setQuery} onSelect={setSelected} /> : null}
         {view === "threats" ? <ThreatsPage agent={primary} actions={actions} busy={busy} onBlock={ip => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds: 3600 })} /> : null}
         {view === "firewall" ? <FirewallPage agent={primary} busy={busy} onNewRule={() => primary && openAction(primary)} onUnblock={rule => primary && void queueAction(primary, { type: `unblock_${rule.kind}`, target: rule.target, ttlSeconds: 60 })} /> : null}
-        {view === "web" ? <WebSecurityPage agent={primary} busy={busy} pending={actions.some(action => action.type === "configure_waf")} onConfigure={config => primary && void queueAction(primary, { type: "configure_waf", target: JSON.stringify(config), ttlSeconds: 60 })} /> : null}
+        {view === "waf" ? <WAFPage agent={primary} busy={busy} pending={actions.some(action => action.type === "configure_waf")} onConfigure={config => primary && void queueAction(primary, { type: "configure_waf", target: JSON.stringify(config), ttlSeconds: 60 })} /> : null}
+        {view === "web" ? <WebSecurityPage agent={primary} /> : null}
         {view === "system" ? <SystemPage agent={primary} /> : null}
         {view === "events" ? <EventsPage events={events} agents={agents} /> : null}
       </div>
@@ -307,43 +311,82 @@ function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; bu
   </div>;
 }
 
-function WebSecurityPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: boolean; pending: boolean; onConfigure: (config: { enabled: boolean; mode: "detection" | "blocking"; paranoiaLevel: number; inboundThreshold: number }) => void }) {
+function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: boolean; pending: boolean; onConfigure: (config: Record<string, unknown>) => void }) {
+  const waf = agent?.waf;
   const [enabled, setEnabled] = useState(false);
   const [mode, setMode] = useState<"detection" | "blocking">("detection");
+  const [scope, setScope] = useState<"all" | "php" | "selected">("all");
+  const [selectedSites, setSelectedSites] = useState<string[]>([]);
   const [paranoiaLevel, setParanoiaLevel] = useState(1);
   const [inboundThreshold, setInboundThreshold] = useState(5);
+  const [outboundThreshold, setOutboundThreshold] = useState(4);
+  const [requestBodyLimitMb, setRequestBodyLimitMb] = useState(128);
+  const [responseInspection, setResponseInspection] = useState(false);
+  const [auditLogging, setAuditLogging] = useState(true);
+  const [trustedIPs, setTrustedIPs] = useState("");
+  const [excludedIDs, setExcludedIDs] = useState("");
+  const [exclusions, setExclusions] = useState<WAFExclusion[]>([]);
+  const [siteQuery, setSiteQuery] = useState("");
+  const [newHost, setNewHost] = useState("*");
+  const [newPath, setNewPath] = useState("");
+  const [newRules, setNewRules] = useState("");
+  const [newTarget, setNewTarget] = useState("");
   useEffect(() => {
-    if (!agent?.waf) return;
-    setEnabled(agent.waf.enabled);
-    setMode(agent.waf.mode || "detection");
-    setParanoiaLevel(agent.waf.paranoiaLevel || 1);
-    setInboundThreshold(agent.waf.inboundThreshold || 5);
-  }, [agent?.waf]);
+    if (!waf) return;
+    setEnabled(waf.enabled); setMode(waf.mode || "detection"); setScope(waf.scope || "all"); setSelectedSites(waf.sites || []);
+    setParanoiaLevel(waf.paranoiaLevel || 1); setInboundThreshold(waf.inboundThreshold || 5); setOutboundThreshold(waf.outboundThreshold || 4);
+    setRequestBodyLimitMb(waf.requestBodyLimitMb || 128); setResponseInspection(Boolean(waf.responseInspection)); setAuditLogging(waf.auditLogging !== false);
+    setTrustedIPs((waf.trustedIps || []).join(", ")); setExcludedIDs((waf.excludedRuleIds || []).join(", ")); setExclusions(waf.exclusions || []);
+  }, [waf?.updatedAt, waf?.installed]);
+  if (!agent) return <section className="panel full-panel"><Empty title="No WAF telemetry" text="Wait for the local agent to report ModSecurity status." /></section>;
+  const availableSites = waf?.availableSites || [];
+  const visibleSites = availableSites.filter(host => host.toLowerCase().includes(siteQuery.trim().toLowerCase()));
+  const parseList = (value: string) => value.split(/[,\s]+/).map(item => item.trim()).filter(Boolean);
+  const parseIDs = (value: string) => parseList(value).map(Number).filter(value => Number.isInteger(value) && value > 0);
+  function addExclusion() {
+    const ruleIds = parseIDs(newRules);
+    if (!ruleIds.length) return;
+    setExclusions(current => [...current, { host: newHost.trim() || "*", path: newPath.trim() || undefined, ruleIds, target: newTarget.trim() || undefined }]);
+    setNewPath(""); setNewRules(""); setNewTarget("");
+  }
+  function apply() {
+    const sites = scope === "all" ? [] : scope === "php" ? availableSites : selectedSites;
+    onConfigure({ enabled, mode, scope, sites, paranoiaLevel, inboundThreshold, outboundThreshold, requestBodyLimitMb, responseInspection, auditLogging, trustedIps: parseList(trustedIPs), excludedRuleIds: parseIDs(excludedIDs), exclusions });
+  }
+  return <div className="page-stack">
+    <section className="web-security-banner"><ShieldCheck /><div><b>OWASP Core Rule Set policy</b><p>Configure coverage, sensitivity and compatibility exclusions. Nginx validation and rollback run before every reload.</p></div><span className={`waf-state ${waf?.enabled ? "enabled" : "disabled"}`}>{waf?.installed ? (waf.enabled ? `${waf.mode} active` : "disabled") : "preparing"}</span></section>
+    <section className="panel"><div className="panel-heading"><div><p>Global policy</p><h2>Protection and inspection</h2></div><span>{waf?.engine ? `ModSecurity ${waf.engine} / CRS ${waf.crs}` : "Components unavailable"}</span></div>
+      <div className="waf-controls expanded">
+        <WAFChoice label="Protection" values={["Disabled", "Enabled"]} active={enabled ? "Enabled" : "Disabled"} onChange={value => setEnabled(value === "Enabled")} />
+        <WAFChoice label="Mode" values={["Detection", "Blocking"]} active={mode === "blocking" ? "Blocking" : "Detection"} onChange={value => setMode(value.toLowerCase() as "detection" | "blocking")} />
+        <WAFChoice label="Coverage" values={["All", "PHP", "Selected"]} active={scope === "all" ? "All" : scope === "php" ? "PHP" : "Selected"} onChange={value => setScope(value.toLowerCase() as "all" | "php" | "selected")} />
+        <WAFChoice label="Response inspection" values={["Off", "On"]} active={responseInspection ? "On" : "Off"} onChange={value => setResponseInspection(value === "On")} />
+        <WAFNumbers label="Paranoia level" values={[1,2,3,4]} active={paranoiaLevel} onChange={setParanoiaLevel} />
+        <WAFNumbers label="Inbound threshold" values={[5,10,15,25]} active={inboundThreshold} onChange={setInboundThreshold} />
+        <WAFNumbers label="Outbound threshold" values={[4,5,10,15]} active={outboundThreshold} onChange={setOutboundThreshold} />
+        <WAFNumbers label="Body limit / MB" values={[8,32,64,128]} active={requestBodyLimitMb} onChange={setRequestBodyLimitMb} />
+        <WAFChoice label="Audit log" values={["Off", "On"]} active={auditLogging ? "On" : "Off"} onChange={value => setAuditLogging(value === "On")} />
+      </div>
+    </section>
+    {scope === "selected" ? <section className="panel"><div className="panel-heading"><div><p>Site coverage</p><h2>Select protected websites</h2></div><label className="search"><Search /><input value={siteQuery} onChange={event => setSiteQuery(event.target.value)} placeholder="Search domains" /></label></div><div className="site-policy-grid">{visibleSites.map(host => <button key={host} className={selectedSites.includes(host) ? "selected" : ""} onClick={() => setSelectedSites(current => current.includes(host) ? current.filter(item => item !== host) : [...current, host])}><span>{selectedSites.includes(host) ? <CircleCheck /> : <span />}</span><b>{host}</b></button>)}</div></section> : null}
+    <section className="panel"><div className="panel-heading"><div><p>Compatibility</p><h2>Trusted sources and global exclusions</h2></div><span>Use only for verified false positives</span></div><div className="waf-text-grid"><label><span>Trusted IP or CIDR</span><input value={trustedIPs} onChange={event => setTrustedIPs(event.target.value)} placeholder="203.0.113.10, 10.0.0.0/8" /></label><label><span>Globally excluded rule IDs</span><input value={excludedIDs} onChange={event => setExcludedIDs(event.target.value)} placeholder="941100, 942100" /></label></div></section>
+    <section className="panel"><div className="panel-heading"><div><p>Fine-grained tuning</p><h2>Website rule exclusions</h2></div><span>{exclusions.length} exclusions</span></div><div className="exclusion-editor"><input value={newHost} onChange={event => setNewHost(event.target.value)} placeholder="Domain or *" /><input value={newPath} onChange={event => setNewPath(event.target.value)} placeholder="Path prefix, e.g. /api/search" /><input value={newRules} onChange={event => setNewRules(event.target.value)} placeholder="Rule IDs" /><input value={newTarget} onChange={event => setNewTarget(event.target.value)} placeholder="Optional target, e.g. ARGS:q" /><button onClick={addExclusion}>Add exclusion</button></div>{exclusions.length ? <div className="exclusion-list">{exclusions.map((item,index) => <div key={`${item.host}-${item.path}-${index}`}><div><b>{item.host}{item.path || ""}</b><p>Rules {item.ruleIds.join(", ")}{item.target ? ` / target ${item.target}` : ""}</p></div><button onClick={() => setExclusions(current => current.filter((_,itemIndex) => itemIndex !== index))}><X />Remove</button></div>)}</div> : <Empty title="No fine-grained exclusions" text="Add an exclusion only after confirming a legitimate request is blocked by a specific CRS rule." />}</section>
+    <section className="waf-apply-bar"><div><b>{enabled ? `${mode} mode / ${scope} scope` : "WAF disabled"}</b><p>Changes are queued through the agent and applied by the root-scoped helper.</p></div><button className="primary" disabled={busy || pending || !waf?.installed} onClick={apply}>{busy || pending ? "Applying..." : "Apply WAF policy"}</button></section>
+  </div>;
+}
+
+function WAFChoice({ label, values, active, onChange }: { label: string; values: string[]; active: string; onChange: (value: string) => void }) { return <div className="waf-control"><label>{label}</label><div className={`segmented compact columns-${values.length}`}>{values.map(value => <button key={value} className={active === value ? "active" : ""} onClick={() => onChange(value)}>{value}</button>)}</div></div>; }
+function WAFNumbers({ label, values, active, onChange }: { label: string; values: number[]; active: number; onChange: (value: number) => void }) { return <div className="waf-control"><label>{label}</label><div className="level-buttons">{values.map(value => <button key={value} className={active === value ? "active" : ""} onClick={() => onChange(value)}>{value}</button>)}</div></div>; }
+
+function WebSecurityPage({ agent }: { agent?: Agent }) {
   if (!agent) return <section className="panel full-panel"><Empty title="No web runtime telemetry" text="Wait for the Linux agent to inspect PHP-FPM and Next.js." /></section>;
   const runtimes = agent.webRuntimes || [];
   const checks = agent.webSecurityChecks || [];
-  const waf = agent.waf;
   const attention = runtimes.filter(runtime => runtime.status !== "pass").length + checks.filter(check => check.status !== "pass").length;
   return <div className="page-stack">
-    <section className="web-security-banner"><Code2 /><div><b>Web application firewall and runtime protection</b><p>Morrow Warden manages ModSecurity and OWASP CRS separately from PHP application code. Every change is validated by Nginx before reload.</p></div><span>{attention} need attention</span></section>
-    <section className="panel waf-control-panel">
-      <div className="panel-heading"><div><p>Morrow managed WAF</p><h2>ModSecurity and OWASP CRS</h2></div><span className={`waf-state ${waf?.enabled ? "enabled" : "disabled"}`}>{waf?.installed ? (waf.enabled ? `${waf.mode} active` : "disabled") : "preparing"}</span></div>
-      <div className="waf-controls">
-        <div className="waf-control"><label>Protection</label><div className="segmented compact"><button className={!enabled ? "active" : ""} onClick={() => setEnabled(false)}>Disabled</button><button className={enabled ? "active" : ""} onClick={() => setEnabled(true)}>Enabled</button></div></div>
-        <div className="waf-control"><label>Mode</label><div className="segmented compact"><button className={mode === "detection" ? "active" : ""} onClick={() => setMode("detection")}>Detection</button><button className={mode === "blocking" ? "active" : ""} onClick={() => setMode("blocking")}>Blocking</button></div></div>
-        <div className="waf-control"><label>Paranoia level</label><div className="level-buttons">{[1, 2, 3, 4].map(level => <button key={level} className={paranoiaLevel === level ? "active" : ""} onClick={() => setParanoiaLevel(level)}>{level}</button>)}</div></div>
-        <div className="waf-control"><label>Inbound threshold</label><div className="level-buttons threshold-buttons">{[5, 10, 15, 25].map(value => <button key={value} className={inboundThreshold === value ? "active" : ""} onClick={() => setInboundThreshold(value)}>{value}</button>)}</div></div>
-      </div>
-      <div className="waf-control-footer"><div><b>{waf?.engine ? `ModSecurity ${waf.engine} / OWASP CRS ${waf.crs}` : "Components are prepared automatically by the Morrow installer"}</b><p>Start with Detection or Blocking at paranoia level 1 for legacy PHP sites.</p></div><button className="primary" disabled={busy || pending || !waf?.installed} onClick={() => onConfigure({ enabled, mode, paranoiaLevel, inboundThreshold })}>{busy || pending ? "Applying..." : "Apply WAF settings"}</button></div>
-    </section>
-    <section className="panel">
-      <div className="panel-heading"><div><p>Active application runtimes</p><h2>PHP and Next.js versions</h2></div><span>{runtimes.length} detected</span></div>
-      {runtimes.length ? <div className="runtime-grid">{runtimes.map(runtime => <div className={`runtime-card ${runtime.status}`} key={`${runtime.kind}-${runtime.service}-${runtime.version}`}><span>{runtime.kind === "PHP-FPM" ? "PHP" : "NEXT"}</span><div><p>{runtime.kind}</p><h3>{runtime.version}</h3><small>{runtime.service || runtime.path}</small></div><div className="runtime-state">{checkIcon(runtime.status)}<b>{runtime.status === "pass" ? "Patched baseline" : runtime.status === "fail" ? "Action required" : "Review"}</b></div><p className="runtime-detail">{runtime.detail}</p></div>)}</div> : <Empty title="No PHP-FPM or Next.js runtime detected" text="The agent found no active supported web runtime process." />}
-    </section>
-    <section className="panel">
-      <div className="panel-heading"><div><p>Configuration review</p><h2>Web runtime hardening</h2></div><span>{checks.filter(check => check.status !== "pass").length} findings</span></div>
-      {checks.length ? <div className="check-grid">{checks.map(check => <div className={`check-card ${check.status}`} key={check.id}><span>{checkIcon(check.status)}</span><div><b>{check.title}</b><p>{check.detail}</p></div></div>)}</div> : <Empty title="Checks are pending" text="Web hardening findings will appear after the next slow telemetry cycle." />}
-    </section>
+    <section className="web-security-banner"><Code2 /><div><b>PHP and Next.js runtime monitoring</b><p>Morrow Warden inventories active runtimes and risky settings without modifying application files.</p></div><span>{attention} need attention</span></section>
+    <section className="panel"><div className="panel-heading"><div><p>Active application runtimes</p><h2>PHP and Next.js versions</h2></div><span>{runtimes.length} detected</span></div>{runtimes.length ? <div className="runtime-grid">{runtimes.map(runtime => <div className={`runtime-card ${runtime.status}`} key={`${runtime.kind}-${runtime.service}-${runtime.version}`}><span>{runtime.kind === "PHP-FPM" ? "PHP" : "NEXT"}</span><div><p>{runtime.kind}</p><h3>{runtime.version}</h3><small>{runtime.service || runtime.path}</small></div><div className="runtime-state">{checkIcon(runtime.status)}<b>{runtime.status === "pass" ? "Patched baseline" : runtime.status === "fail" ? "Action required" : "Review"}</b></div><p className="runtime-detail">{runtime.detail}</p></div>)}</div> : <Empty title="No PHP-FPM or Next.js runtime detected" text="The agent found no active supported web runtime process." />}</section>
+    <section className="panel"><div className="panel-heading"><div><p>Configuration review</p><h2>Web runtime hardening</h2></div><span>{checks.filter(check => check.status !== "pass").length} findings</span></div>{checks.length ? <div className="check-grid">{checks.map(check => <div className={`check-card ${check.status}`} key={check.id}><span>{checkIcon(check.status)}</span><div><b>{check.title}</b><p>{check.detail}</p></div></div>)}</div> : <Empty title="Checks are pending" text="Web hardening findings will appear after the next slow telemetry cycle." />}</section>
   </div>;
 }
 

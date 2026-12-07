@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.4.0"
+const Version = "0.4.1"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -35,22 +35,48 @@ type SecurityCheck struct {
 	Detail string `json:"detail"`
 }
 
+type WAFExclusion struct {
+	Host    string `json:"host"`
+	Path    string `json:"path,omitempty"`
+	RuleIDs []int  `json:"ruleIds"`
+	Target  string `json:"target,omitempty"`
+}
+
 type WAFConfig struct {
-	Enabled          bool   `json:"enabled"`
-	Mode             string `json:"mode"`
-	ParanoiaLevel    int    `json:"paranoiaLevel"`
-	InboundThreshold int    `json:"inboundThreshold"`
+	Enabled            bool           `json:"enabled"`
+	Mode               string         `json:"mode"`
+	Scope              string         `json:"scope"`
+	Sites              []string       `json:"sites,omitempty"`
+	ParanoiaLevel      int            `json:"paranoiaLevel"`
+	InboundThreshold   int            `json:"inboundThreshold"`
+	OutboundThreshold  int            `json:"outboundThreshold"`
+	RequestBodyLimitMB int            `json:"requestBodyLimitMb"`
+	ResponseInspection bool           `json:"responseInspection"`
+	AuditLogging       bool           `json:"auditLogging"`
+	TrustedIPs         []string       `json:"trustedIps,omitempty"`
+	ExcludedRuleIDs    []int          `json:"excludedRuleIds,omitempty"`
+	Exclusions         []WAFExclusion `json:"exclusions,omitempty"`
 }
 
 type WAFStatus struct {
-	Installed        bool      `json:"installed"`
-	Engine           string    `json:"engine,omitempty"`
-	CRS              string    `json:"crs,omitempty"`
-	Enabled          bool      `json:"enabled"`
-	Mode             string    `json:"mode,omitempty"`
-	ParanoiaLevel    int       `json:"paranoiaLevel,omitempty"`
-	InboundThreshold int       `json:"inboundThreshold,omitempty"`
-	UpdatedAt        time.Time `json:"updatedAt,omitempty"`
+	Installed          bool           `json:"installed"`
+	Engine             string         `json:"engine,omitempty"`
+	CRS                string         `json:"crs,omitempty"`
+	Enabled            bool           `json:"enabled"`
+	Mode               string         `json:"mode,omitempty"`
+	Scope              string         `json:"scope,omitempty"`
+	Sites              []string       `json:"sites,omitempty"`
+	AvailableSites     []string       `json:"availableSites,omitempty"`
+	ParanoiaLevel      int            `json:"paranoiaLevel,omitempty"`
+	InboundThreshold   int            `json:"inboundThreshold,omitempty"`
+	OutboundThreshold  int            `json:"outboundThreshold,omitempty"`
+	RequestBodyLimitMB int            `json:"requestBodyLimitMb,omitempty"`
+	ResponseInspection bool           `json:"responseInspection"`
+	AuditLogging       bool           `json:"auditLogging"`
+	TrustedIPs         []string       `json:"trustedIps,omitempty"`
+	ExcludedRuleIDs    []int          `json:"excludedRuleIds,omitempty"`
+	Exclusions         []WAFExclusion `json:"exclusions,omitempty"`
+	UpdatedAt          time.Time      `json:"updatedAt,omitempty"`
 }
 
 type WebRuntime struct {
