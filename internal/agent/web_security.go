@@ -94,12 +94,17 @@ func phpRuntimeStatus(version string) (string, string) {
 		return "warn", "Version support could not be evaluated"
 	}
 	if parts[0] < 8 || (parts[0] == 8 && parts[1] < 2) {
-		return "fail", "This PHP branch is end-of-life and no longer receives security fixes"
+		return "fail", "This PHP branch is end-of-life and no longer receives official security fixes"
 	}
-	if parts[0] == 8 && parts[1] == 2 {
-		return "warn", "PHP 8.2 security support ends on December 31, 2026"
+	minimum := map[string]string{"8.2": "8.2.35", "8.3": "8.3.36", "8.4": "8.4.27", "8.5": "8.5.12"}
+	branch := fmt.Sprintf("%d.%d", parts[0], parts[1])
+	if patched, ok := minimum[branch]; ok && compareVersions(version, patched) < 0 {
+		return "fail", "Installed release is below the critical security baseline " + patched
 	}
-	return "pass", "PHP branch is within the supported security window"
+	if branch == "8.2" {
+		return "warn", "Critical fixes are present, but PHP 8.2 security support ends on December 31, 2026"
+	}
+	return "pass", "PHP release meets the current critical security baseline"
 }
 
 func nextRuntimeStatus(version string) (string, string) {

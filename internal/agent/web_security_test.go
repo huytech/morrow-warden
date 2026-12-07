@@ -7,8 +7,10 @@ func TestWebRuntimeVersionStatus(t *testing.T) {
 		name, version, want string
 	}{
 		{"php eol", "7.4.33", "fail"},
-		{"php ending", "8.2.18", "warn"},
-		{"php supported", "8.3.30", "pass"},
+		{"php unpatched", "8.2.18", "fail"},
+		{"php ending patched", "8.2.35", "warn"},
+		{"php 83 unpatched", "8.3.35", "fail"},
+		{"php supported", "8.3.36", "pass"},
 		{"next vulnerable", "16.4.4", "fail"},
 		{"next patched", "16.4.6", "pass"},
 		{"next 15 patched", "15.5.29", "pass"},
