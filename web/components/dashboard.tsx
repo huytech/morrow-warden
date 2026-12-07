@@ -242,13 +242,18 @@ function AgentsPage({ agents, query, setQuery, onSelect }: { agents: Agent[]; qu
 }
 
 function ThreatsPage({ agent, busy, onBlock }: { agent?: Agent; busy: boolean; onBlock: (ip: string) => void }) {
+  const [page, setPage] = useState(1);
   if (!agent) return <section className="panel full-panel"><Empty title="No server data" text="Wait for the local agent to enroll and report security telemetry." /></section>;
   const sources = agent.failedSshSources || [];
   const processes = agent.suspiciousProcesses || [];
+  const pageSize = 10;
+  const pages = Math.max(1, Math.ceil(sources.length / pageSize));
+  const current = Math.min(page, pages);
+  const visible = sources.slice((current - 1) * pageSize, current * pageSize);
   return <div className="security-layout">
     <section className="panel threat-main">
       <div className="panel-heading"><div><p>Authentication attacks / 24h</p><h2>Failed SSH sources</h2></div><span>{agent.failedSsh24h.toLocaleString()} attempts</span></div>
-      {sources.length ? <div className="table-wrap"><table><thead><tr><th>Source IP</th><th>Attempts</th><th>Response</th></tr></thead><tbody>{sources.map(source => <tr key={source.ip}><td><b className="mono-value">{source.ip}</b></td><td>{source.attempts.toLocaleString()}</td><td><button className="table-action danger-text" disabled={busy} onClick={() => onBlock(source.ip)}><Ban />Block 1h</button></td></tr>)}</tbody></table></div> : <Empty title="No hostile SSH sources" text="No source IPs were found in the last 24 hours of SSH logs." />}
+      {sources.length ? <><div className="table-wrap"><table><thead><tr><th>Source IP</th><th>Attempts</th><th>Response</th></tr></thead><tbody>{visible.map(source => <tr key={source.ip}><td><b className="mono-value">{source.ip}</b></td><td>{source.attempts.toLocaleString()}</td><td><button className="table-action danger-text" disabled={busy} onClick={() => onBlock(source.ip)}><Ban />Block 1h</button></td></tr>)}</tbody></table></div><Pagination page={current} pages={pages} onPage={setPage} /></> : <Empty title="No hostile SSH sources" text="No source IPs were found in the last 24 hours of SSH logs." />}
     </section>
     <section className="panel threat-side">
       <div className="panel-heading"><div><p>Runtime inspection</p><h2>Suspicious processes</h2></div><span>{processes.length}</span></div>
@@ -271,9 +276,18 @@ function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; bu
 }
 
 function SystemPage({ agent }: { agent?: Agent }) {
+  const [portPage, setPortPage] = useState(1);
+  const [servicePage, setServicePage] = useState(1);
   if (!agent) return <section className="panel full-panel"><Empty title="No system telemetry" text="Wait for the local agent to report system posture." /></section>;
   const checks = agent.securityChecks || [];
   const services = agent.failedServices || [];
+  const portPageSize = 10, servicePageSize = 8;
+  const portPages = Math.max(1, Math.ceil(agent.openPorts.length / portPageSize));
+  const servicePages = Math.max(1, Math.ceil(services.length / servicePageSize));
+  const currentPortPage = Math.min(portPage, portPages);
+  const currentServicePage = Math.min(servicePage, servicePages);
+  const visiblePorts = agent.openPorts.slice((currentPortPage - 1) * portPageSize, currentPortPage * portPageSize);
+  const visibleServices = services.slice((currentServicePage - 1) * servicePageSize, currentServicePage * servicePageSize);
   return <div className="page-stack">
     <section className="system-metrics">
       <Metric icon={<Cpu />} label="Load average" value={agent.load1.toFixed(2)} detail={`${agent.cpuCount} CPU cores`} tone="blue" />
@@ -286,14 +300,32 @@ function SystemPage({ agent }: { agent?: Agent }) {
       {checks.length ? <div className="check-grid">{checks.map(check => <div className={`check-card ${check.status}`} key={check.id}><span>{checkIcon(check.status)}</span><div><b>{check.title}</b><p>{check.detail}</p></div></div>)}</div> : <Empty title="Checks are pending" text="The upgraded Linux agent will report hardening checks on its next heartbeat." />}
     </section>
     <section className="system-columns">
-      <div className="panel"><div className="panel-heading"><div><p>Network exposure</p><h2>Listening ports</h2></div><span>{agent.openPorts.length}</span></div>{agent.openPorts.length ? <div className="compact-list">{agent.openPorts.slice(0, 30).map(port => <div key={`${port.protocol}-${port.port}`}><span className="backend">{port.protocol.toUpperCase()}</span><b>{port.port}</b><p>{port.address || "all interfaces"}</p><small>{port.process || "process unavailable"}</small></div>)}</div> : <Empty title="No listeners reported" text="The agent did not report any listening sockets." />}</div>
-      <div className="panel"><div className="panel-heading"><div><p>Service health</p><h2>Failed systemd services</h2></div><span>{services.length}</span></div>{services.length ? <div className="signal-list">{services.map(service => <div className="signal" key={service.name}><span className="signal-icon critical"><Wrench /></span><div><b>{service.name}</b><p>{service.state}</p><small>{service.description}</small></div></div>)}</div> : <Empty title="All services healthy" text="No failed systemd services were reported." />}</div>
+      <div className="panel"><div className="panel-heading"><div><p>Network exposure</p><h2>Listening ports</h2></div><span>{agent.openPorts.length}</span></div>{agent.openPorts.length ? <><div className="compact-list">{visiblePorts.map(port => <div key={`${port.protocol}-${port.port}`}><span className="backend">{port.protocol.toUpperCase()}</span><b>{port.port}</b><p>{port.address || "all interfaces"}</p><small>{port.process || "process unavailable"}</small></div>)}</div><Pagination page={currentPortPage} pages={portPages} onPage={setPortPage} /></> : <Empty title="No listeners reported" text="The agent did not report any listening sockets." />}</div>
+      <div className="panel"><div className="panel-heading"><div><p>Service health</p><h2>Failed systemd services</h2></div><span>{services.length}</span></div>{services.length ? <><div className="signal-list">{visibleServices.map(service => <div className="signal" key={service.name}><span className="signal-icon critical"><Wrench /></span><div><b>{service.name}</b><p>{service.state}</p><small>{service.description}</small></div></div>)}</div><Pagination page={currentServicePage} pages={servicePages} onPage={setServicePage} /></> : <Empty title="All services healthy" text="No failed systemd services were reported." />}</div>
     </section>
   </div>;
 }
 
 function EventsPage({ events, agents }: { events: EventItem[]; agents: Agent[] }) {
-  return <section className="panel full-panel"><div className="panel-heading"><div><p>Immutable audit trail</p><h2>Security and control activity</h2></div><span>{events.length} recent events</span></div><EventList events={events} agents={agents} /></section>;
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
+  const pages = Math.max(1, Math.ceil(events.length / pageSize));
+  const current = Math.min(page, pages);
+  const visible = events.slice((current - 1) * pageSize, current * pageSize);
+  return <section className="panel full-panel"><div className="panel-heading"><div><p>Immutable audit trail</p><h2>Security and control activity</h2></div><span>{events.length} recent events</span></div><EventList events={visible} agents={agents} /><Pagination page={current} pages={pages} onPage={setPage} /></section>;
+}
+
+function Pagination({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
+  if (pages <= 1) return null;
+  const start = Math.max(1, Math.min(page - 2, pages - 4));
+  const end = Math.min(pages, start + 4);
+  const numbers = Array.from({ length: end - start + 1 }, (_, index) => start + index);
+  return <nav className="pagination" aria-label="Pagination">
+    <button disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
+    <div>{numbers.map(number => <button key={number} className={number === page ? "active" : ""} onClick={() => onPage(number)} aria-current={number === page ? "page" : undefined}>{number}</button>)}</div>
+    <span>Page {page} / {pages}</span>
+    <button disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</button>
+  </nav>;
 }
 
 function Metric({ icon, label, value, detail, tone }: { icon: React.ReactNode; label: string; value: string; detail: string; tone: string }) {

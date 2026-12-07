@@ -290,6 +290,15 @@ td:last-child svg { width: 15px; }
 .standalone-runtime p { margin: 0; color: var(--muted); font-size: 10px; }
 .standalone-runtime b { margin-top: 3px; font-size: 16px; }
 
+
+.pagination { display: flex; min-height: 57px; align-items: center; justify-content: flex-end; gap: 9px; padding: 10px 18px; border-top: 1px solid var(--soft-line); }
+.pagination > div { display: flex; gap: 4px; }
+.pagination button { min-width: 32px; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: white; color: #52615c; cursor: pointer; font-size: 11px; font-weight: 600; }
+.pagination button:hover:not(:disabled) { border-color: #aebfba; color: var(--teal-dark); }
+.pagination button.active { border-color: var(--teal); background: var(--teal); color: white; }
+.pagination button:disabled { cursor: not-allowed; opacity: .45; }
+.pagination > span { color: var(--muted); font-size: 10px; }
+
 .security-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(320px, .75fr); gap: 16px; }
 .threat-main, .threat-side { min-height: calc(100vh - 130px); }
 .page-stack { display: grid; gap: 16px; }
@@ -389,4 +398,11 @@ td:last-child svg { width: 15px; }
   .standalone-runtime > div { border-bottom: 1px solid var(--soft-line); }
   .standalone-runtime > div:nth-child(2n) { border-right: 0; }
   .standalone-runtime > div:nth-last-child(-n+2) { border-bottom: 0; }
+}
+
+
+@media (max-width: 560px) {
+  .pagination { justify-content: space-between; padding: 10px 12px; }
+  .pagination > div, .pagination > span { display: none; }
+  .pagination > button { min-width: 86px; }
 }
