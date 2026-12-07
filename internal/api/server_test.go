@@ -49,14 +49,17 @@ func TestEnrollmentAndProtectedEndpoints(t *testing.T) {
 }
 
 func TestActionValidationProtectsSSH(t *testing.T) {
-	if err := validateAction(model.ActionRequest{Type: "block_port", Target: "22", TTLSeconds: 300}); err == nil {
+	if err := validateAction(model.ActionRequest{Type: "block_port", Target: "22", TTLSeconds: 300}, 22); err == nil {
 		t.Fatal("port 22 must be protected")
 	}
-	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "not-an-ip", TTLSeconds: 300}); err == nil {
+	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "not-an-ip", TTLSeconds: 300}, 22); err == nil {
 		t.Fatal("invalid IP accepted")
 	}
-	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "192.0.2.5", TTLSeconds: 300}); err != nil {
+	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "192.0.2.5", TTLSeconds: 300}, 22); err != nil {
 		t.Fatal(err)
+	}
+	if err := validateAction(model.ActionRequest{Type: "block_port", Target: "8443", TTLSeconds: 300}, 22, 8443); err == nil {
+		t.Fatal("dashboard port must be protected")
 	}
 }
 

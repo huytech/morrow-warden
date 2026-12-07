@@ -1,0 +1,28 @@
+[Unit]
+Description=Morrow Warden security agent
+After=network-online.target morrow-warden-control-plane.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=morrow-warden
+Group=morrow-warden
+ExecStart=/usr/local/bin/morrow-warden-agent --config /etc/morrow-warden/agent.json
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/etc/morrow-warden /var/lib/morrow-warden
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

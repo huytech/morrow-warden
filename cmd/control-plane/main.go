@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/huytech/morrow-warden/internal/api"
@@ -17,7 +19,7 @@ func main() {
 		logger.Error("open store", "error", err)
 		os.Exit(1)
 	}
-	server, err := api.New(api.Config{AdminToken: os.Getenv("WARDEN_ADMIN_TOKEN"), EnrollmentToken: os.Getenv("WARDEN_ENROLLMENT_TOKEN"), WebOrigin: os.Getenv("WARDEN_WEB_ORIGIN"), PublicURL: os.Getenv("WARDEN_PUBLIC_URL"), Repository: os.Getenv("WARDEN_REPOSITORY")}, data, logger)
+	server, err := api.New(api.Config{AdminToken: os.Getenv("WARDEN_ADMIN_TOKEN"), EnrollmentToken: os.Getenv("WARDEN_ENROLLMENT_TOKEN"), WebOrigin: os.Getenv("WARDEN_WEB_ORIGIN"), PublicURL: os.Getenv("WARDEN_PUBLIC_URL"), Repository: os.Getenv("WARDEN_REPOSITORY"), ProtectedPorts: protectedPorts(os.Getenv("WARDEN_PROTECTED_PORTS"))}, data, logger)
 	if err != nil {
 		logger.Error("configuration", "error", err)
 		os.Exit(1)
@@ -35,4 +37,15 @@ func env(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func protectedPorts(value string) []int {
+	ports := []int{22}
+	for _, part := range strings.Split(value, ",") {
+		port, err := strconv.Atoi(strings.TrimSpace(part))
+		if err == nil && port >= 1 && port <= 65535 {
+			ports = append(ports, port)
+		}
+	}
+	return ports
 }

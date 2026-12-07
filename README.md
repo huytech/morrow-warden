@@ -1,6 +1,6 @@
 # Morrow Warden
 
-Morrow Warden is a lightweight server security control plane. A Go agent reports host posture and executes narrowly scoped, temporary nftables actions. A Next.js dashboard provides fleet visibility, audit events and guarded controls.
+Morrow Warden is a lightweight server security dashboard. Its default standalone mode installs the dashboard, local Go control plane and agent on one Ubuntu server. The agent reports host posture and executes narrowly scoped, temporary nftables actions.
 
 ## Current MVP
 
@@ -11,8 +11,10 @@ Morrow Warden is a lightweight server security control plane. A Go agent reports
 - Automatic nftables expiry from 60 seconds to 24 hours.
 - SSH port 22 protected in the API and agent.
 - JSON audit store with atomic writes.
-- Responsive dashboard and same-origin API proxy.
-- One-command Ubuntu agent installer with SHA-256 verification and systemd sandboxing.
+- Responsive dashboard with an admin login, signed 12-hour session and per-IP login throttling.
+- Same-origin API proxy keeps the internal admin token out of the browser.
+- One-command standalone Ubuntu installer with SHA-256 verification, self-signed IP TLS and hardened systemd services.
+- Separate agent installer remains available for an optional multi-server control plane.
 
 ## Local development
 
@@ -41,7 +43,29 @@ WARDEN_ADMIN_TOKEN=dev-admin-token-change-me
 
 Open `http://localhost:3000`.
 
-## Ubuntu agent installation
+
+## Standalone installation by IP
+
+Standalone mode exposes only the HTTPS dashboard through Nginx. The dashboard, control plane and agent communicate over localhost. After a GitHub release is published, install it with:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/huytech/morrow-warden/main/installer/install-standalone.sh \
+  | sudo bash -s -- --ip 203.0.113.10
+```
+
+Add `--apply` only after confirming that SSH and the dashboard are reachable. Without it, the agent reports data and dry-runs queued actions. The installer protects ports 22 and 8443, ships an isolated Node.js runtime under `/opt/morrow-warden`, generates a random admin password, and prints it once. Open `https://203.0.113.10:8443` and accept the first-visit warning for the self-signed IP certificate.
+
+Useful maintenance commands:
+
+```bash
+sudo morrow-warden-reset-password
+sudo morrow-warden-uninstall
+sudo morrow-warden-uninstall --purge
+```
+
+The normal uninstall preserves configuration and audit data. `--purge` removes them.
+
+## Optional remote agent installation
 
 After publishing a GitHub release, the dashboard can generate:
 
@@ -56,4 +80,4 @@ Add `--apply` only after observing a server and confirming its management path. 
 
 Morrow Warden does not replace nftables. It owns one isolated table and accepts only validated IPv4 addresses or TCP ports. Block entries have mandatory expiry, port 22 is protected, and the agent runs with `CAP_NET_ADMIN` rather than unrestricted root.
 
-The MVP JSON store is suitable for a small private fleet. PostgreSQL, signed single-use enrollment tokens, RBAC and policy approvals are the next production milestones.
+The MVP JSON store is suitable for one standalone server or a small private fleet. PostgreSQL, signed single-use enrollment tokens, RBAC and policy approvals are the next production milestones.

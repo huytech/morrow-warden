@@ -22,6 +22,7 @@ type Config struct {
 	WebOrigin       string
 	PublicURL       string
 	Repository      string
+	ProtectedPorts  []int
 }
 
 type Server struct {
@@ -37,6 +38,9 @@ func New(config Config, data *store.Store, logger *slog.Logger) (*Server, error)
 	}
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if len(config.ProtectedPorts) == 0 {
+		config.ProtectedPorts = []int{22}
 	}
 	s := &Server{config: config, store: data, log: logger, mux: http.NewServeMux()}
 	s.routes()
@@ -199,7 +203,7 @@ func (s *Server) installCommand(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]string{"command": command, "version": model.Version})
 }
 
-func validateAction(req model.ActionRequest) error {
+func validateAction(req model.ActionRequest, protectedPorts ...int) error {
 	if req.TTLSeconds < 60 || req.TTLSeconds > 86400 {
 		return errors.New("TTL must be between 60 seconds and 24 hours")
 	}
@@ -214,8 +218,10 @@ func validateAction(req model.ActionRequest) error {
 		if err != nil || port < 1 || port > 65535 {
 			return errors.New("target must be a TCP port")
 		}
-		if port == 22 {
-			return errors.New("SSH port 22 is protected")
+		for _, protected := range protectedPorts {
+			if port == protected {
+				return fmt.Errorf("port %d is protected", port)
+			}
 		}
 	default:
 		return errors.New("unsupported action type")
@@ -229,7 +235,7 @@ func (s *Server) addAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid action request")
 		return
 	}
-	if err := validateAction(req); err != nil {
+	if err := validateAction(req, s.config.ProtectedPorts...); err != nil {
 		writeError(w, 400, err.Error())
 		return
 	}

@@ -1,5 +1,12 @@
 # Architecture
 
+## Standalone topology
+
+The default deployment runs Nginx on HTTPS port 8443, the Next.js dashboard on `127.0.0.1:3090`, the Go control plane on `127.0.0.1:9080`, and one local agent. Only Nginx is reachable from the network. A signed HttpOnly session protects the dashboard and its same-origin API proxy. The agent enrolls and polls entirely over localhost.
+
+The installer generates a self-signed certificate with the selected IPv4 address as a subject alternative name. Browsers still require a one-time trust exception because no public certificate authority signs the certificate. Ports 22 and 8443 are protected in both configuration and the firewall agent.
+
+
 ## Trust boundaries
 
 The control plane stores fleet state and queues validated actions. Agents authenticate with individual bearer tokens. The dashboard never receives the admin token directly; its Next.js route handler proxies authenticated requests to the Go API.

@@ -7,3 +7,4 @@ web/.env.local
 dist/
 *.exe
 verification/
+web/tsconfig.tsbuildinfo

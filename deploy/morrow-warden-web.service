@@ -1,0 +1,24 @@
+[Unit]
+Description=Morrow Warden standalone dashboard
+After=network-online.target morrow-warden-control-plane.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=morrow-warden
+Group=morrow-warden
+EnvironmentFile=/etc/morrow-warden/web.env
+WorkingDirectory=/opt/morrow-warden/web
+ExecStart=/opt/morrow-warden/runtime/node /opt/morrow-warden/web/server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

@@ -4,7 +4,7 @@ import {
   Activity, Ban, Bell, CheckCircle2, ChevronRight, CircleAlert, Clock3,
   Cpu, Database, Gauge, HardDrive, ListFilter, LockKeyhole, Menu, Network,
   RefreshCw, Search, Server, Settings, Shield, ShieldAlert, ShieldCheck, Plus, Copy,
-  TerminalSquare, Wifi, X,
+  TerminalSquare, Wifi, X, LogOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -24,6 +24,7 @@ const emptyOverview: Overview = { totalAgents: 0, onlineAgents: 0, openPorts: 0,
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/warden/${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) }, cache: "no-store" });
   const payload = await response.json().catch(() => ({}));
+  if (response.status === 401) { window.location.assign("/login"); throw new Error("Session expired"); }
   if (!response.ok) throw new Error(payload.error || `Request failed with ${response.status}`);
   return payload as T;
 }
@@ -49,7 +50,7 @@ function severityIcon(severity: string) {
   return <CheckCircle2 />;
 }
 
-export function Dashboard() {
+export function Dashboard({ standalone, username }: { standalone: boolean; username: string }) {
   const [overview, setOverview] = useState(emptyOverview);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -97,9 +98,14 @@ export function Dashboard() {
 
   const nav = [
     { id: "overview" as const, label: "Overview", icon: Gauge },
-    { id: "agents" as const, label: "Servers", icon: Server },
+    { id: "agents" as const, label: standalone ? "This server" : "Servers", icon: Server },
     { id: "events" as const, label: "Activity", icon: Activity },
   ];
+
+  async function signOut() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    window.location.assign("/login");
+  }
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
@@ -114,7 +120,7 @@ export function Dashboard() {
         <button className="disabled" disabled><Settings /><span>Settings</span><em>Next</em></button>
       </nav>
       <div className="sidebar-health"><span><ShieldCheck /></span><div><b>Control plane</b><p>{error ? "Needs attention" : "All systems operational"}</p></div></div>
-      <div className="profile"><span>HW</span><div><b>Huy Workspace</b><p>Administrator</p></div><ChevronRight /></div>
+      <button className="profile" onClick={() => void signOut()} title="Sign out"><span>{username.slice(0, 2).toUpperCase()}</span><div><b>{username}</b><p>Administrator</p></div><LogOut /></button>
     </aside>
 
     {mobileNav ? <button className="nav-backdrop" aria-label="Close navigation" onClick={() => setMobileNav(false)} /> : null}
@@ -122,23 +128,23 @@ export function Dashboard() {
     <main>
       <header className="topbar">
         <button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
-        <div><p>Security operations</p><h1>{view === "overview" ? "Fleet overview" : view === "agents" ? "Managed servers" : "Activity log"}</h1></div>
-        <div className="top-actions"><button className="add-button" onClick={() => setInstallOpen(true)}><Plus />Add server</button><button className="icon-button" aria-label="Notifications"><Bell /></button><button className="refresh-button" onClick={() => void refresh()} disabled={loading}><RefreshCw className={loading ? "spin" : ""} />Refresh</button></div>
+        <div><p>Security operations</p><h1>{view === "overview" ? (standalone ? "Server overview" : "Fleet overview") : view === "agents" ? (standalone ? "This server" : "Managed servers") : "Activity log"}</h1></div>
+        <div className="top-actions">{!standalone ? <><button className="add-button" onClick={() => setInstallOpen(true)}><Plus />Add server</button><button className="icon-button" aria-label="Notifications"><Bell /></button></> : null}<button className="refresh-button" onClick={() => void refresh()} disabled={loading}><RefreshCw className={loading ? "spin" : ""} />Refresh</button></div>
       </header>
 
       <div className="content">
         {error ? <div className="error-banner"><CircleAlert /><div><b>Control plane unavailable</b><p>{error}</p></div><button onClick={() => void refresh()}>Retry</button></div> : null}
         {view === "overview" ? <>
           <section className="metric-grid">
-            <Metric icon={<Server />} label="Online servers" value={`${overview.onlineAgents}/${overview.totalAgents}`} detail="Reporting within 45 seconds" tone="green" />
-            <Metric icon={<LockKeyhole />} label="Failed SSH · 24h" value={overview.failedSsh24h.toLocaleString()} detail="Across the managed fleet" tone="amber" />
+            <Metric icon={<Server />} label={standalone ? "Server status" : "Online servers"} value={standalone ? (overview.onlineAgents ? "Online" : "Offline") : `${overview.onlineAgents}/${overview.totalAgents}`} detail="Reporting within 45 seconds" tone={standalone && !overview.onlineAgents ? "red" : "green"} />
+            <Metric icon={<LockKeyhole />} label="Failed SSH · 24h" value={overview.failedSsh24h.toLocaleString()} detail={standalone ? "On this server" : "Across the managed fleet"} tone="amber" />
             <Metric icon={<Network />} label="Listening ports" value={overview.openPorts.toLocaleString()} detail="Unique listeners reported" tone="blue" />
             <Metric icon={<ShieldAlert />} label="Suspicious signals" value={overview.suspiciousSignals.toLocaleString()} detail="Deleted or temporary executables" tone={overview.suspiciousSignals ? "red" : "green"} />
           </section>
 
           <section className="overview-grid">
             <div className="panel fleet-panel">
-              <div className="panel-heading"><div><p>Live inventory</p><h2>Server health</h2></div><button onClick={() => setView("agents")}>View all <ChevronRight /></button></div>
+              <div className="panel-heading"><div><p>{standalone ? "Local agent" : "Live inventory"}</p><h2>Server health</h2></div><button onClick={() => setView("agents")}>{standalone ? "Details" : "View all"} <ChevronRight /></button></div>
               <AgentTable agents={agents.slice(0, 6)} onSelect={setSelected} />
             </div>
             <div className="panel activity-panel">
@@ -148,7 +154,7 @@ export function Dashboard() {
           </section>
 
           <section className="panel exposure-panel">
-            <div className="panel-heading"><div><p>Fleet posture</p><h2>Resource and exposure summary</h2></div><span>Average memory {overview.averageMemory.toFixed(0)}%</span></div>
+            <div className="panel-heading"><div><p>{standalone ? "System posture" : "Fleet posture"}</p><h2>Resource and exposure summary</h2></div><span>Average memory {overview.averageMemory.toFixed(0)}%</span></div>
             <div className="exposure-grid">
               {agents.slice(0, 5).map(agent => <button key={agent.id} onClick={() => setSelected(agent)}>
                 <div className="server-line"><span className={`status-dot ${agent.status}`} /><b>{agent.name}</b><small>{agent.firewallBackend}</small></div>
@@ -161,7 +167,7 @@ export function Dashboard() {
         </> : null}
 
         {view === "agents" ? <section className="panel full-panel">
-          <div className="panel-heading agents-heading"><div><p>Inventory</p><h2>Managed servers</h2></div><label className="search"><Search /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search servers" /></label></div>
+          <div className="panel-heading agents-heading"><div><p>{standalone ? "Local system" : "Inventory"}</p><h2>{standalone ? "Server details" : "Managed servers"}</h2></div><label className="search"><Search /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search servers" /></label></div>
           <AgentTable agents={visibleAgents} onSelect={setSelected} />
         </section> : null}
 

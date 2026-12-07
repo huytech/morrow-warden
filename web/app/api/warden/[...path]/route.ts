@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { currentSession } from "../../../../lib/auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  if (!await currentSession()) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   const { path } = await context.params;
   const base = (process.env.WARDEN_API_URL || "http://127.0.0.1:9080").replace(/\/$/, "");
   const token = process.env.WARDEN_ADMIN_TOKEN;

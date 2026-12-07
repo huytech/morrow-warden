@@ -18,9 +18,21 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.23.0"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Test
         run: go test ./...
-      - name: Build agent
+      - name: Build dashboard
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          mkdir -p .next/standalone/.next
+          cp -a .next/static .next/standalone/.next/static
+      - name: Build release assets
         env:
           CGO_ENABLED: "0"
           GOOS: linux
@@ -30,8 +42,34 @@ jobs:
           go build -trimpath -ldflags="-s -w" -o morrow-warden-agent ./cmd/agent
           tar -czf "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz" morrow-warden-agent
           sha256sum "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz" > "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz.sha256"
+
+          mkdir -p morrow-warden-standalone/web morrow-warden-standalone/systemd morrow-warden-standalone/runtime
+          go build -trimpath -ldflags="-s -w" -o morrow-warden-standalone/morrow-warden-control-plane ./cmd/control-plane
+          cp morrow-warden-agent morrow-warden-standalone/morrow-warden-agent
+          cp LICENSE morrow-warden-standalone/LICENSE
+          cp -a web/.next/standalone/. morrow-warden-standalone/web/
+          cp deploy/morrow-warden-control-plane.service deploy/morrow-warden-web.service deploy/morrow-warden-agent.service morrow-warden-standalone/systemd/
+          cp installer/reset-admin-password.sh morrow-warden-standalone/morrow-warden-reset-password
+          cp installer/uninstall-standalone.sh morrow-warden-standalone/morrow-warden-uninstall
+          chmod +x morrow-warden-standalone/morrow-warden-reset-password morrow-warden-standalone/morrow-warden-uninstall
+
+          NODE_VERSION="24.23.0"
+          NODE_ARCH="$([[ "$GOARCH" == "amd64" ]] && echo x64 || echo arm64)"
+          NODE_ASSET="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz"
+          curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_ASSET}"
+          curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" -o node-shasums.txt
+          grep " ${NODE_ASSET}$" node-shasums.txt | sha256sum -c -
+          tar -xzf "$NODE_ASSET" --strip-components=2 -C morrow-warden-standalone/runtime "node-v${NODE_VERSION}-linux-${NODE_ARCH}/bin/node"
+          tar -xzf "$NODE_ASSET" --strip-components=1 -C morrow-warden-standalone/runtime "node-v${NODE_VERSION}-linux-${NODE_ARCH}/LICENSE"
+          mv morrow-warden-standalone/runtime/LICENSE morrow-warden-standalone/runtime/LICENSE.node
+          chmod 0755 morrow-warden-standalone/runtime/node
+
+          tar -czf "morrow-warden-standalone_${VERSION}_linux_${GOARCH}.tar.gz" morrow-warden-standalone
+          sha256sum "morrow-warden-standalone_${VERSION}_linux_${GOARCH}.tar.gz" > "morrow-warden-standalone_${VERSION}_linux_${GOARCH}.tar.gz.sha256"
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             morrow-warden-agent_*.tar.gz
             morrow-warden-agent_*.sha256
+            morrow-warden-standalone_*.tar.gz
+            morrow-warden-standalone_*.sha256
