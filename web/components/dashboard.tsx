@@ -192,8 +192,8 @@ function OverviewPage({ overview, agents, events, standalone, onView, onSelect }
     </section>
     <section className="overview-grid">
       <div className="panel fleet-panel">
-        <div className="panel-heading"><div><p>{standalone ? "Local agent" : "Live inventory"}</p><h2>Server health</h2></div><button onClick={() => onView(standalone ? "system" : "agents")}>{standalone ? "System posture" : "View all"} <ChevronRight /></button></div>
-        <AgentTable agents={agents.slice(0, 6)} onSelect={onSelect} />
+        <div className="panel-heading"><div><p>{standalone ? "This machine" : "Live inventory"}</p><h2>{standalone ? "Local server health" : "Server health"}</h2></div><button onClick={() => onView(standalone ? "system" : "agents")}>{standalone ? "System posture" : "View all"} <ChevronRight /></button></div>
+        {standalone ? <StandaloneHealth agent={agents[0]} /> : <AgentTable agents={agents.slice(0, 6)} onSelect={onSelect} />}
       </div>
       <div className="panel activity-panel">
         <div className="panel-heading"><div><p>Audit stream</p><h2>Recent activity</h2></div><span className="live-label"><i />Live</span></div>
@@ -202,16 +202,39 @@ function OverviewPage({ overview, agents, events, standalone, onView, onSelect }
     </section>
     <section className="panel exposure-panel">
       <div className="panel-heading"><div><p>{standalone ? "System posture" : "Fleet posture"}</p><h2>Resource and exposure summary</h2></div><span>Average memory {overview.averageMemory.toFixed(0)}%</span></div>
-      <div className="exposure-grid">
+      {standalone ? <StandaloneRuntime agent={agents[0]} /> : <div className="exposure-grid">
         {agents.slice(0, 5).map(agent => <button key={agent.id} onClick={() => onSelect(agent)}>
           <div className="server-line"><span className={`status-dot ${agent.status}`} /><b>{agent.name}</b><small>{agent.firewallBackend}</small></div>
           <div className="bar"><span style={{ width: `${Math.min(100, agent.memoryUsedPct)}%` }} /></div>
           <div className="server-stats"><span><Cpu />{agent.load1.toFixed(2)} load</span><span><HardDrive />{agent.memoryUsedPct.toFixed(0)}% memory</span><span><Wifi />{agent.openPorts.length} ports</span></div>
         </button>)}
         {!agents.length ? <Empty title="No agents enrolled" text="Install the Morrow Warden agent to see live posture." /> : null}
-      </div>
+      </div>}
     </section>
   </>;
+}
+
+function StandaloneHealth({ agent }: { agent?: Agent }) {
+  if (!agent) return <Empty title="Local agent is starting" text="Telemetry will appear after the first heartbeat." />;
+  return <div className="standalone-health">
+    <div><span>Status</span><b><i className={`status-dot ${agent.status}`} />{agent.status}</b></div>
+    <div><span>Hostname</span><b>{agent.hostname}</b></div>
+    <div><span>Agent</span><b>v{agent.version || "unknown"}</b></div>
+    <div><span>Firewall</span><b>{agent.firewallBackend || "unknown"} ? {agent.applyEnabled ? "apply" : "observe"}</b></div>
+    <div><span>Uptime</span><b>{duration(agent.uptimeSeconds)}</b></div>
+    <div><span>Last heartbeat</span><b>{ago(agent.lastSeen)}</b></div>
+  </div>;
+}
+
+function StandaloneRuntime({ agent }: { agent?: Agent }) {
+  if (!agent) return <Empty title="Waiting for telemetry" text="The local agent has not reported runtime metrics yet." />;
+  const values = [
+    { icon: Cpu, label: "Load", value: agent.load1.toFixed(2) },
+    { icon: HardDrive, label: "Memory", value: `${agent.memoryUsedPct.toFixed(0)}%` },
+    { icon: Database, label: "Disk", value: `${(agent.diskUsedPct || 0).toFixed(0)}%` },
+    { icon: Wifi, label: "Listening ports", value: String(agent.openPorts.length) },
+  ];
+  return <div className="standalone-runtime">{values.map(item => <div key={item.label}><span><item.icon /></span><p>{item.label}</p><b>{item.value}</b></div>)}</div>;
 }
 
 function AgentsPage({ agents, query, setQuery, onSelect }: { agents: Agent[]; query: string; setQuery: (value: string) => void; onSelect: (agent: Agent) => void }) {
