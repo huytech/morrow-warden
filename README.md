@@ -2,7 +2,7 @@
 
 Morrow Warden is a lightweight server security dashboard. Its default standalone mode installs the dashboard, local Go control plane and agent on one Ubuntu server. The agent reports host posture and executes narrowly scoped, temporary nftables actions.
 
-## Standalone 0.3.1
+## Standalone 0.4.0
 
 - Agent enrollment with a deployment token.
 - Heartbeats with load, memory, disk, uptime, listening ports and failed systemd services.
@@ -12,6 +12,9 @@ Morrow Warden is a lightweight server security dashboard. Its default standalone
 - Host hardening checks for SSH, firewall, disk capacity, reboot state and failed services.
 - Dedicated PHP and Next.js security view with active runtime inventory, lifecycle status and PHP-FPM configuration findings.
 - Next.js advisory baselines and PHP branch support warnings are evaluated locally without sending telemetry to an external service.
+- Automatic ModSecurity 3.0.17 and OWASP CRS 4.31.0 preparation during standalone installation.
+- Admin controls for WAF enablement, Detection/Blocking mode, paranoia level and anomaly threshold.
+- A narrow root helper applies WAF changes through a Unix socket and validates Nginx before reload.
 - Observe-only mode by default.
 - Temporary IPv4 and TCP-port blocks through a dedicated `inet morrow_warden` nftables table.
 - Automatic nftables expiry from 60 seconds to 24 hours.
@@ -63,7 +66,7 @@ Before a GitHub release exists, copy the local archive, its `.sha256` file and `
 
 ```bash
 sudo bash install-standalone.sh \
-  --archive ./morrow-warden-standalone_0.3.1_linux_amd64.tar.gz \
+  --archive ./morrow-warden-standalone_0.4.0_linux_amd64.tar.gz \
   --ip 203.0.113.10
 ```
 
@@ -74,6 +77,8 @@ Useful maintenance commands:
 ```bash
 sudo morrow-warden-reset-password
 sudo morrow-warden-backup
+sudo morrow-warden-waf status
+sudo morrow-warden-waf rollback
 sudo morrow-warden-uninstall
 sudo morrow-warden-uninstall --purge
 ```

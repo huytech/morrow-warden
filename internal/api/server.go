@@ -14,6 +14,7 @@ import (
 
 	"github.com/huytech/morrow-warden/internal/model"
 	"github.com/huytech/morrow-warden/internal/store"
+	"github.com/huytech/morrow-warden/internal/waf"
 )
 
 type Config struct {
@@ -232,6 +233,18 @@ func (s *Server) installCommand(w http.ResponseWriter, _ *http.Request) {
 }
 
 func validateAction(req model.ActionRequest, protectedPorts ...int) error {
+	if req.Type == "configure_waf" {
+		if len(req.Target) > 2048 {
+			return errors.New("WAF configuration is too large")
+		}
+		var config model.WAFConfig
+		decoder := json.NewDecoder(strings.NewReader(req.Target))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&config) != nil {
+			return errors.New("invalid WAF configuration")
+		}
+		return waf.Validate(config)
+	}
 	if req.TTLSeconds < 60 || req.TTLSeconds > 86400 {
 		return errors.New("TTL must be between 60 seconds and 24 hours")
 	}

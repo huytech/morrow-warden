@@ -10,6 +10,9 @@ items=()
 [[ -d /etc/morrow-warden ]] && items+=(etc/morrow-warden)
 [[ -d /var/lib/morrow-warden ]] && items+=(var/lib/morrow-warden)
 [[ -f /etc/nginx/sites-available/morrow-warden.conf ]] && items+=(etc/nginx/sites-available/morrow-warden.conf)
+[[ -f /etc/nginx/nginx.conf ]] && items+=(etc/nginx/nginx.conf)
+[[ -f /etc/nginx/conf.d/morrow-waf.conf ]] && items+=(etc/nginx/conf.d/morrow-waf.conf)
+[[ -d /etc/nginx/modsec ]] && items+=(etc/nginx/modsec)
 if (( ${#items[@]} == 0 )); then
   echo "No Morrow Warden data was found to back up." >&2
   exit 1

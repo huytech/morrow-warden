@@ -148,7 +148,7 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	agent.DiskUsedPct, agent.RebootRequired = hb.DiskUsedPct, hb.RebootRequired
 	agent.FailedSSHSources, agent.SuspiciousProcesses = hb.FailedSSHSources, hb.SuspiciousProcesses
 	agent.FirewallRules, agent.SecurityChecks, agent.FailedServices = hb.FirewallRules, hb.SecurityChecks, hb.FailedServices
-	agent.WebRuntimes, agent.WebSecurityChecks = hb.WebRuntimes, hb.WebSecurityChecks
+	agent.WebRuntimes, agent.WebSecurityChecks, agent.WAF = hb.WebRuntimes, hb.WebSecurityChecks, hb.WAF
 	agent.LastSeen, agent.Status = time.Now().UTC(), "online"
 	s.data.Agents[id] = agent
 	if hadHeartbeat && hb.FailedSSH24h >= previousSSH+10 {
@@ -233,7 +233,8 @@ func (s *Store) AddAction(agentID string, req model.ActionRequest) (model.Action
 		}
 	}
 	for _, existing := range s.data.Actions {
-		if existing.AgentID == agentID && existing.Type == req.Type && existing.Target == req.Target && (existing.Status == "queued" || existing.Status == "running") {
+		sameAction := existing.Type == req.Type && (existing.Target == req.Target || req.Type == "configure_waf")
+		if existing.AgentID == agentID && sameAction && (existing.Status == "queued" || existing.Status == "running") {
 			return model.Action{}, ErrActionPending
 		}
 	}

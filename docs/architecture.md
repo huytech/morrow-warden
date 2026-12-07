@@ -11,6 +11,8 @@ The installer generates a self-signed certificate with the selected IPv4 address
 
 The control plane stores fleet state and queues validated actions. Agents authenticate with individual bearer tokens. The dashboard never receives the admin token directly; its Next.js route handler proxies authenticated requests to the Go API.
 
+The root-scoped WAF helper listens only on a group-owned Unix socket and accepts a validated WAF configuration schema. It can update Morrow-managed ModSecurity files, run `nginx -t` and reload Nginx; the dashboard and agent do not receive arbitrary root command execution.
+
 The Linux agent defaults to observe-only mode. Apply mode gives the systemd service `CAP_NET_ADMIN` and allows it to manage only the `inet morrow_warden` nftables table. It does not rewrite UFW, distribution rules or another product's chains.
 
 ## Data flow

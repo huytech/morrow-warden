@@ -435,3 +435,19 @@ td:last-child svg { width: 15px; }
 .runtime-detail { grid-column: 1 / -1; color: var(--muted); font-size: 10px; line-height: 1.5; }
 @media (max-width: 980px) { .runtime-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .runtime-card:nth-child(3n) { border-right: 1px solid var(--soft-line); } .runtime-card:nth-child(2n) { border-right: 0; } }
 @media (max-width: 620px) { .web-security-banner { align-items: flex-start; flex-wrap: wrap; } .web-security-banner > span { margin-left: 35px; } .runtime-grid { grid-template-columns: 1fr; } .runtime-card, .runtime-card:nth-child(2n), .runtime-card:nth-child(3n) { border-right: 0; } }
+
+.waf-state { padding: 6px 9px; border-radius: 999px; background: var(--paper); color: var(--muted); font-size: 10px; font-weight: 700; text-transform: capitalize; }
+.waf-state.enabled { background: var(--mint); color: var(--teal-dark); }
+.waf-controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 18px; }
+.waf-control { min-width: 0; }
+.waf-control > label { display: block; margin-bottom: 8px; color: var(--muted); font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; }
+.segmented.compact { margin: 0; }
+.level-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.level-buttons button { min-height: 44px; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--muted); cursor: pointer; font-size: 11px; font-weight: 700; }
+.level-buttons button.active { border-color: var(--teal); background: var(--mint); color: var(--teal-dark); }
+.waf-control-footer { display: flex; align-items: center; gap: 18px; justify-content: space-between; padding: 15px 18px; border-top: 1px solid var(--soft-line); background: #fbfcfc; }
+.waf-control-footer b { font-size: 11px; }
+.waf-control-footer p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+.waf-control-footer .primary { flex-shrink: 0; }
+@media (max-width: 980px) { .waf-controls { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 620px) { .waf-controls { grid-template-columns: 1fr; } .waf-control-footer { align-items: stretch; flex-direction: column; } .waf-control-footer .primary { width: 100%; } }

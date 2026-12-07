@@ -50,14 +50,16 @@ jobs:
 
           mkdir -p morrow-warden-standalone/web morrow-warden-standalone/systemd morrow-warden-standalone/runtime
           go build -trimpath -ldflags="-s -w" -o morrow-warden-standalone/morrow-warden-control-plane ./cmd/control-plane
+          go build -trimpath -ldflags="-s -w" -o morrow-warden-standalone/morrow-warden-waf-helper ./cmd/waf-helper
           cp morrow-warden-agent morrow-warden-standalone/morrow-warden-agent
           cp LICENSE morrow-warden-standalone/LICENSE
           cp -a web/.next/standalone/. morrow-warden-standalone/web/
-          cp deploy/morrow-warden-control-plane.service deploy/morrow-warden-web.service deploy/morrow-warden-agent.service morrow-warden-standalone/systemd/
+          cp deploy/morrow-warden-control-plane.service deploy/morrow-warden-web.service deploy/morrow-warden-agent.service deploy/morrow-warden-waf-helper.service morrow-warden-standalone/systemd/
           cp installer/reset-admin-password.sh morrow-warden-standalone/morrow-warden-reset-password
+          cp installer/setup-waf.sh morrow-warden-standalone/morrow-warden-waf
           cp installer/backup-standalone.sh morrow-warden-standalone/morrow-warden-backup
           cp installer/uninstall-standalone.sh morrow-warden-standalone/morrow-warden-uninstall
-          chmod +x morrow-warden-standalone/morrow-warden-reset-password morrow-warden-standalone/morrow-warden-backup morrow-warden-standalone/morrow-warden-uninstall
+          chmod +x morrow-warden-standalone/morrow-warden-reset-password morrow-warden-standalone/morrow-warden-backup morrow-warden-standalone/morrow-warden-uninstall morrow-warden-standalone/morrow-warden-waf
 
           NODE_VERSION="24.23.0"
           NODE_ARCH="$([[ "$GOARCH" == "amd64" ]] && echo x64 || echo arm64)"

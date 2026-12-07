@@ -155,3 +155,14 @@ func TestDuplicateActionReturnsConflict(t *testing.T) {
 		t.Fatalf("duplicate action: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestWAFActionValidation(t *testing.T) {
+	valid, _ := json.Marshal(model.WAFConfig{Enabled: true, Mode: "blocking", ParanoiaLevel: 1, InboundThreshold: 5})
+	if err := validateAction(model.ActionRequest{Type: "configure_waf", Target: string(valid), TTLSeconds: 60}, 22); err != nil {
+		t.Fatal(err)
+	}
+	invalid, _ := json.Marshal(model.WAFConfig{Enabled: true, Mode: "blocking", ParanoiaLevel: 5, InboundThreshold: 5})
+	if err := validateAction(model.ActionRequest{Type: "configure_waf", Target: string(invalid), TTLSeconds: 60}, 22); err == nil {
+		t.Fatal("invalid WAF configuration was accepted")
+	}
+}

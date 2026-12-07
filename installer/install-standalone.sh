@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.3.1}"
+VERSION="${WARDEN_VERSION:-0.4.0}"
 SERVER_IP=""
 HTTPS_PORT="8443"
 APPLY=false
@@ -73,7 +73,7 @@ fi
 (cd "$TMP" && sha256sum -c "${ASSET}.sha256")
 tar -xzf "${TMP}/${ASSET}" -C "$TMP"
 RELEASE_DIR="${TMP}/morrow-warden-standalone"
-[[ -x "${RELEASE_DIR}/morrow-warden-control-plane" && -x "${RELEASE_DIR}/morrow-warden-agent" && -x "${RELEASE_DIR}/runtime/node" && -x "${RELEASE_DIR}/morrow-warden-backup" && -f "${RELEASE_DIR}/web/server.js" ]] || { echo "Release archive is incomplete." >&2; exit 1; }
+[[ -x "${RELEASE_DIR}/morrow-warden-control-plane" && -x "${RELEASE_DIR}/morrow-warden-agent" && -x "${RELEASE_DIR}/runtime/node" && -x "${RELEASE_DIR}/morrow-warden-backup" && -x "${RELEASE_DIR}/morrow-warden-waf" && -x "${RELEASE_DIR}/morrow-warden-waf-helper" && -f "${RELEASE_DIR}/web/server.js" ]] || { echo "Release archive is incomplete." >&2; exit 1; }
 
 if [[ -d /etc/morrow-warden || -d /var/lib/morrow-warden ]]; then
   BACKUP_PATH="$(bash "${RELEASE_DIR}/morrow-warden-backup")"
@@ -95,6 +95,7 @@ install -d -o root -g root -m 0755 /opt/morrow-warden /opt/morrow-warden/runtime
 install -d -o morrow-warden -g morrow-warden -m 0750 /etc/morrow-warden /var/lib/morrow-warden
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-control-plane" /usr/local/bin/morrow-warden-control-plane
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-agent" /usr/local/bin/morrow-warden-agent
+install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-waf-helper" /usr/local/bin/morrow-warden-waf-helper
 install -o root -g root -m 0755 "${RELEASE_DIR}/runtime/node" /opt/morrow-warden/runtime/node
 rm -rf /opt/morrow-warden/web.next
 cp -a "${RELEASE_DIR}/web" /opt/morrow-warden/web.next
@@ -241,8 +242,10 @@ chmod 0600 "$AGENT_CONFIG"
 install -o root -g root -m 0644 "${RELEASE_DIR}/systemd/morrow-warden-control-plane.service" /etc/systemd/system/morrow-warden-control-plane.service
 install -o root -g root -m 0644 "${RELEASE_DIR}/systemd/morrow-warden-web.service" /etc/systemd/system/morrow-warden-web.service
 install -o root -g root -m 0644 "${RELEASE_DIR}/systemd/morrow-warden-agent.service" /etc/systemd/system/morrow-warden-agent.service
+install -o root -g root -m 0644 "${RELEASE_DIR}/systemd/morrow-warden-waf-helper.service" /etc/systemd/system/morrow-warden-waf-helper.service
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-reset-password" /usr/local/sbin/morrow-warden-reset-password
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-backup" /usr/local/sbin/morrow-warden-backup
+install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-waf" /usr/local/sbin/morrow-warden-waf
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-uninstall" /usr/local/sbin/morrow-warden-uninstall
 
 CERT_VALID=false
@@ -294,20 +297,28 @@ server {
 }
 EOF
 ln -sfn /etc/nginx/sites-available/morrow-warden.conf /etc/nginx/sites-enabled/morrow-warden.conf
+if /usr/local/sbin/morrow-warden-waf prepare; then
+  if ! grep -q '^[[:space:]]*modsecurity off;' /etc/nginx/sites-available/morrow-warden.conf; then
+    sed -i '/^[[:space:]]*server_name _;/a\    modsecurity off;' /etc/nginx/sites-available/morrow-warden.conf
+  fi
+else
+  echo "Warning: WAF components could not be prepared. Morrow Warden will remain available and Web security will show the setup state." >&2
+fi
 nginx -t
 
 systemctl daemon-reload
-systemctl enable morrow-warden-control-plane.service morrow-warden-web.service morrow-warden-agent.service >/dev/null
+systemctl enable morrow-warden-control-plane.service morrow-warden-web.service morrow-warden-agent.service morrow-warden-waf-helper.service >/dev/null
 systemctl restart morrow-warden-control-plane.service
 systemctl restart morrow-warden-web.service
 systemctl restart morrow-warden-agent.service
+systemctl restart morrow-warden-waf-helper.service
 systemctl reload nginx
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
   ufw allow "${HTTPS_PORT}/tcp" comment 'Morrow Warden' >/dev/null
 fi
 
-for service in morrow-warden-control-plane morrow-warden-web morrow-warden-agent; do
+for service in morrow-warden-control-plane morrow-warden-web morrow-warden-agent morrow-warden-waf-helper; do
   systemctl is-active --quiet "$service" || { journalctl -u "$service" -n 40 --no-pager >&2; exit 1; }
 done
 

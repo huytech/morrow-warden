@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+MODSECURITY_VERSION="${MORROW_MODSECURITY_VERSION:-3.0.17}"
+CRS_VERSION="${MORROW_CRS_VERSION:-4.31.0}"
+PCRE2_VERSION="${MORROW_PCRE2_VERSION:-10.42}"
+ACTION="${1:-prepare}"
+BACKUP_ROOT=/var/backups/morrow-warden-waf
+MODULE=/etc/nginx/modules/ngx_http_modsecurity_module.so
+PREFIX=/usr/local/modsecurity
+MODSEC_DIR=/etc/nginx/modsec
+WAF_CONF=/etc/nginx/conf.d/morrow-waf.conf
+STATUS=/etc/morrow-warden/waf.json
+log(){ printf '[Morrow WAF] %s\n' "$*"; }
+die(){ printf '[Morrow WAF] ERROR: %s\n' "$*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die 'Run as root.'
+command -v nginx >/dev/null || die 'Nginx is required.'
+[[ -f "$MODULE" ]] || die "Compatible module missing: $MODULE"
+rollback(){
+ local b="${1:-$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%p\n' 2>/dev/null|sort|tail -n1)}"
+ [[ -d "$b" ]] || die 'No WAF backup found.'
+ cp -a "$b/nginx.conf" /etc/nginx/nginx.conf
+ rm -rf "$MODSEC_DIR"; cp -a "$b/modsec" "$MODSEC_DIR"
+ rm -f "$PREFIX"/lib/libmodsecurity.so "$PREFIX"/lib/libmodsecurity.so.3 "$PREFIX"/lib/libmodsecurity.so.3.*
+ cp -a "$b/lib/." "$PREFIX/lib/"
+ [[ -f "$b/morrow-waf.conf" ]] && cp -a "$b/morrow-waf.conf" "$WAF_CONF" || rm -f "$WAF_CONF"
+ [[ -f "$b/waf.json" ]] && cp -a "$b/waf.json" "$STATUS" || rm -f "$STATUS"
+ nginx -t; systemctl reload nginx; log "Rolled back $b"
+}
+case "$ACTION" in rollback) rollback "${2:-}"; exit;; status) [[ -f "$STATUS" ]]&&cat "$STATUS"||echo '{"installed":false}'; exit;; prepare) :;; *) die 'Use prepare, status or rollback';; esac
+if [[ -f "$STATUS" ]] && python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
+import json,sys
+try:
+ d=json.load(open(sys.argv[1])); ok=d.get('installed') and d.get('engine')==sys.argv[2] and d.get('crs')==sys.argv[3] and all(k in d for k in ('enabled','mode','paranoiaLevel','inboundThreshold'))
+except Exception: ok=False
+raise SystemExit(0 if ok else 1)
+PY
+then log "WAF components already prepared."; exit 0; fi
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+log 'Installing isolated build prerequisites...'
+apt-get update -qq --allow-releaseinfo-change --allow-releaseinfo-change-label
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git build-essential automake autoconf libtool pkg-config flex bison libyajl-dev libgeoip-dev liblmdb-dev libpcre3-dev libxml2-dev libcurl4-openssl-dev libssl-dev zlib1g-dev ca-certificates
+log "Building private PCRE2 $PCRE2_VERSION..."
+git clone -q --depth 1 --branch "pcre2-$PCRE2_VERSION" https://github.com/PCRE2Project/pcre2.git "$TMP/pcre2-src"
+(cd "$TMP/pcre2-src"; ./autogen.sh >/dev/null; CFLAGS='-O2 -fPIC' ./configure --prefix="$TMP/pcre2" --disable-shared --enable-static >/dev/null; make -j2 >/dev/null; make install >/dev/null)
+log "Building ModSecurity $MODSECURITY_VERSION..."
+git clone -q --depth 1 --branch "v$MODSECURITY_VERSION" --recursive https://github.com/owasp-modsecurity/ModSecurity.git "$TMP/ModSecurity"
+(cd "$TMP/ModSecurity"; ./build.sh >/dev/null; PKG_CONFIG_PATH="$TMP/pcre2/lib/pkgconfig" ./configure --prefix="$PREFIX" --disable-static >/dev/null; make -j2 >/dev/null)
+log "Fetching OWASP CRS $CRS_VERSION..."
+git clone -q --depth 1 --branch "v$CRS_VERSION" https://github.com/coreruleset/coreruleset.git "$TMP/crs"
+install -d -m0700 "$BACKUP_ROOT"; B="$BACKUP_ROOT/$(date -u +%Y%m%dT%H%M%SZ)"; install -d -m0700 "$B/lib"
+cp -a /etc/nginx/nginx.conf "$B/nginx.conf"; cp -a "$MODSEC_DIR" "$B/modsec"; cp -a "$PREFIX"/lib/libmodsecurity.so* "$B/lib/"
+[[ -f "$WAF_CONF" ]]&&cp -a "$WAF_CONF" "$B/morrow-waf.conf"; [[ -f "$STATUS" ]]&&cp -a "$STATUS" "$B/waf.json"
+fail(){ rc=$?; trap - ERR; log 'Prepare failed; restoring backup.'; rollback "$B"||true; exit $rc; }; trap fail ERR
+(cd "$TMP/ModSecurity"; make install >/dev/null)
+rm -rf "$MODSEC_DIR/coreruleset"; install -d -m0755 "$MODSEC_DIR/coreruleset"; cp -a "$TMP/crs/." "$MODSEC_DIR/coreruleset/"
+cp "$MODSEC_DIR/coreruleset/crs-setup.conf.example" "$MODSEC_DIR/coreruleset/crs-setup.conf"
+cp "$TMP/ModSecurity/modsecurity.conf-recommended" "$MODSEC_DIR/modsecurity.conf"; cp "$TMP/ModSecurity/unicode.mapping" "$MODSEC_DIR/unicode.mapping"
+python3 - "$MODSEC_DIR/modsecurity.conf" <<'PY'
+from pathlib import Path
+import re,sys
+p=Path(sys.argv[1]); s=p.read_text()
+vals={'SecRuleEngine':'DetectionOnly','SecRequestBodyLimit':'134217728','SecRequestBodyNoFilesLimit':'1048576','SecRequestBodyLimitAction':'ProcessPartial','SecResponseBodyAccess':'Off','SecTmpDir':'/var/cache/modsecurity/tmp','SecDataDir':'/var/cache/modsecurity/data','SecAuditEngine':'RelevantOnly','SecAuditLogType':'Concurrent','SecAuditLog':'/var/log/modsecurity/audit-index.log','SecAuditLogStorageDir':'/var/log/modsecurity/audit','SecUnicodeMapFile':'/etc/nginx/modsec/unicode.mapping 20127'}
+for k,v in vals.items():
+ q=re.compile(rf'^[#;]?\s*{re.escape(k)}\s+.*$',re.M); s=q.sub(f'{k} {v}',s,count=1) if q.search(s) else s+f'\n{k} {v}\n'
+p.write_text(s)
+PY
+cat >"$MODSEC_DIR/morrow-overrides.conf" <<'EOF'
+SecAction "id:1001001,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=1,setvar:tx.executing_paranoia_level=1"
+SecAction "id:1001002,phase:1,pass,nolog,t:none,setvar:tx.inbound_anomaly_score_threshold=5"
+EOF
+cat >"$MODSEC_DIR/main.conf" <<EOF
+Include $MODSEC_DIR/modsecurity.conf
+Include $MODSEC_DIR/coreruleset/crs-setup.conf
+Include $MODSEC_DIR/morrow-overrides.conf
+Include $MODSEC_DIR/coreruleset/rules/*.conf
+EOF
+install -d -o www-data -g adm -m0750 /var/log/modsecurity /var/log/modsecurity/audit
+install -d -o www-data -g www-data -m0750 /var/cache/modsecurity/tmp /var/cache/modsecurity/data
+: >/var/log/modsecurity/audit-index.log; chown www-data:adm /var/log/modsecurity/audit-index.log; chmod 0640 /var/log/modsecurity/audit-index.log
+python3 - /etc/nginx/nginx.conf "$MODULE" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]); line=f'load_module {sys.argv[2]};'; a=p.read_text().splitlines(); found=False
+for i,v in enumerate(a):
+ if 'ngx_http_modsecurity_module.so' in v: a[i]=line; found=True; break
+if not found:a.insert(0,line)
+p.write_text('\n'.join(a)+'\n')
+PY
+cat >"$WAF_CONF" <<EOF
+# Managed by Morrow Warden
+modsecurity off;
+modsecurity_rules_file $MODSEC_DIR/main.conf;
+EOF
+install -d -o morrow-warden -g morrow-warden -m0750 /etc/morrow-warden
+python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
+import json,sys
+from datetime import datetime,timezone
+json.dump({'installed':True,'engine':sys.argv[2],'crs':sys.argv[3],'enabled':False,'mode':'detection','paranoiaLevel':1,'inboundThreshold':5,'updatedAt':datetime.now(timezone.utc).isoformat()},open(sys.argv[1],'w'),indent=2); open(sys.argv[1],'a').write('\n')
+PY
+chown root:morrow-warden "$STATUS"; chmod 0640 "$STATUS"
+nginx -t; systemctl reload nginx; trap - ERR
+log "Prepared ModSecurity $MODSECURITY_VERSION and OWASP CRS $CRS_VERSION (disabled)."
+log "Backup: $B"

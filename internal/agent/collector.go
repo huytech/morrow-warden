@@ -65,6 +65,7 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		hb.WebRuntimes = append([]model.WebRuntime(nil), c.slow.WebRuntimes...)
 		hb.WebSecurityChecks = append([]model.SecurityCheck(nil), c.slow.WebSecurityChecks...)
 	}
+	hb.WAF = collectWAFStatus()
 	return hb
 }
 

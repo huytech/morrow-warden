@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"log/slog"
 	"os"
@@ -12,6 +13,7 @@ import (
 	warden "github.com/huytech/morrow-warden/internal/agent"
 	"github.com/huytech/morrow-warden/internal/firewall"
 	"github.com/huytech/morrow-warden/internal/model"
+	"github.com/huytech/morrow-warden/internal/waf"
 )
 
 func main() {
@@ -57,7 +59,18 @@ func main() {
 			return
 		}
 		result := model.ActionResult{Status: "completed"}
-		if !config.ApplyEnabled {
+		if action.Type == "configure_waf" {
+			var wafConfig model.WAFConfig
+			if json.Unmarshal([]byte(action.Target), &wafConfig) != nil {
+				result.Status, result.Message = "failed", "invalid WAF configuration"
+			} else if runtime.GOOS != "linux" {
+				result.Status, result.Message = "failed", "WAF configuration requires Linux"
+			} else if message, applyErr := waf.ApplyViaHelper(wafConfig); applyErr != nil {
+				result.Status, result.Message = "failed", applyErr.Error()
+			} else {
+				result.Message = message
+			}
+		} else if !config.ApplyEnabled {
 			result.Message = "observe-only mode: action validated but not applied"
 		} else if runtime.GOOS != "linux" {
 			result.Status = "failed"

@@ -15,6 +15,7 @@ type FirewallRule = { kind: "ip" | "port"; target: string; expiresIn?: string };
 type SecurityCheck = { id: string; title: string; status: "pass" | "warn" | "fail"; detail: string };
 type ServiceStatus = { name: string; state: string; description?: string };
 type WebRuntime = { kind: string; version: string; status: "pass" | "warn" | "fail"; detail: string; service?: string; path?: string };
+type WAFStatus = { installed: boolean; engine?: string; crs?: string; enabled: boolean; mode?: "detection" | "blocking"; paranoiaLevel?: number; inboundThreshold?: number; updatedAt?: string };
 type Agent = {
   id: string; name: string; hostname: string; os: string; kernel: string; arch: string;
   version: string; firewallBackend: string; applyEnabled: boolean; cpuCount: number;
@@ -22,7 +23,7 @@ type Agent = {
   failedSsh24h: number; suspiciousCount: number; rebootRequired: boolean;
   failedSshSources?: SSHSource[]; suspiciousProcesses?: SuspiciousProcess[];
   firewallRules?: FirewallRule[]; securityChecks?: SecurityCheck[];
-  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; openPorts: Port[]; lastSeen: string;
+  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; waf?: WAFStatus; openPorts: Port[]; lastSeen: string;
   firstSeen: string; status: string;
 };
 type Overview = { totalAgents: number; onlineAgents: number; openPorts: number; failedSsh24h: number; suspiciousSignals: number; averageMemory: number };
@@ -125,7 +126,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
       const action = await api<ActionItem>(`agents/${agent.id}/actions`, { method: "POST", body: JSON.stringify(input) });
       setActions(current => [...current.filter(item => item.id !== action.id), action]);
       setActionOpen(false);
-      setNotice(agent.applyEnabled ? "Firewall action queued" : "Dry run queued; apply mode is disabled");
+      setNotice(input.type === "configure_waf" ? "WAF configuration queued" : agent.applyEnabled ? "Firewall action queued" : "Dry run queued; apply mode is disabled");
       await refresh();
     } catch (reason) { setNotice(reason instanceof Error ? reason.message : "Could not queue action"); }
     finally { setBusy(false); }
@@ -194,7 +195,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
         {view === "agents" ? <AgentsPage agents={visibleAgents} query={query} setQuery={setQuery} onSelect={setSelected} /> : null}
         {view === "threats" ? <ThreatsPage agent={primary} actions={actions} busy={busy} onBlock={ip => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds: 3600 })} /> : null}
         {view === "firewall" ? <FirewallPage agent={primary} busy={busy} onNewRule={() => primary && openAction(primary)} onUnblock={rule => primary && void queueAction(primary, { type: `unblock_${rule.kind}`, target: rule.target, ttlSeconds: 60 })} /> : null}
-        {view === "web" ? <WebSecurityPage agent={primary} /> : null}
+        {view === "web" ? <WebSecurityPage agent={primary} busy={busy} pending={actions.some(action => action.type === "configure_waf")} onConfigure={config => primary && void queueAction(primary, { type: "configure_waf", target: JSON.stringify(config), ttlSeconds: 60 })} /> : null}
         {view === "system" ? <SystemPage agent={primary} /> : null}
         {view === "events" ? <EventsPage events={events} agents={agents} /> : null}
       </div>
@@ -306,13 +307,35 @@ function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; bu
   </div>;
 }
 
-function WebSecurityPage({ agent }: { agent?: Agent }) {
+function WebSecurityPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: boolean; pending: boolean; onConfigure: (config: { enabled: boolean; mode: "detection" | "blocking"; paranoiaLevel: number; inboundThreshold: number }) => void }) {
+  const [enabled, setEnabled] = useState(false);
+  const [mode, setMode] = useState<"detection" | "blocking">("detection");
+  const [paranoiaLevel, setParanoiaLevel] = useState(1);
+  const [inboundThreshold, setInboundThreshold] = useState(5);
+  useEffect(() => {
+    if (!agent?.waf) return;
+    setEnabled(agent.waf.enabled);
+    setMode(agent.waf.mode || "detection");
+    setParanoiaLevel(agent.waf.paranoiaLevel || 1);
+    setInboundThreshold(agent.waf.inboundThreshold || 5);
+  }, [agent?.waf]);
   if (!agent) return <section className="panel full-panel"><Empty title="No web runtime telemetry" text="Wait for the Linux agent to inspect PHP-FPM and Next.js." /></section>;
   const runtimes = agent.webRuntimes || [];
   const checks = agent.webSecurityChecks || [];
+  const waf = agent.waf;
   const attention = runtimes.filter(runtime => runtime.status !== "pass").length + checks.filter(check => check.status !== "pass").length;
   return <div className="page-stack">
-    <section className="web-security-banner"><Code2 /><div><b>Observation mode for legacy web applications</b><p>Morrow Warden inventories active PHP-FPM and Next.js runtimes and reports risky settings. It does not modify PHP, Nginx or application files.</p></div><span>{attention} need attention</span></section>
+    <section className="web-security-banner"><Code2 /><div><b>Web application firewall and runtime protection</b><p>Morrow Warden manages ModSecurity and OWASP CRS separately from PHP application code. Every change is validated by Nginx before reload.</p></div><span>{attention} need attention</span></section>
+    <section className="panel waf-control-panel">
+      <div className="panel-heading"><div><p>Morrow managed WAF</p><h2>ModSecurity and OWASP CRS</h2></div><span className={`waf-state ${waf?.enabled ? "enabled" : "disabled"}`}>{waf?.installed ? (waf.enabled ? `${waf.mode} active` : "disabled") : "preparing"}</span></div>
+      <div className="waf-controls">
+        <div className="waf-control"><label>Protection</label><div className="segmented compact"><button className={!enabled ? "active" : ""} onClick={() => setEnabled(false)}>Disabled</button><button className={enabled ? "active" : ""} onClick={() => setEnabled(true)}>Enabled</button></div></div>
+        <div className="waf-control"><label>Mode</label><div className="segmented compact"><button className={mode === "detection" ? "active" : ""} onClick={() => setMode("detection")}>Detection</button><button className={mode === "blocking" ? "active" : ""} onClick={() => setMode("blocking")}>Blocking</button></div></div>
+        <div className="waf-control"><label>Paranoia level</label><div className="level-buttons">{[1, 2, 3, 4].map(level => <button key={level} className={paranoiaLevel === level ? "active" : ""} onClick={() => setParanoiaLevel(level)}>{level}</button>)}</div></div>
+        <div className="waf-control"><label>Inbound threshold</label><div className="level-buttons threshold-buttons">{[5, 10, 15, 25].map(value => <button key={value} className={inboundThreshold === value ? "active" : ""} onClick={() => setInboundThreshold(value)}>{value}</button>)}</div></div>
+      </div>
+      <div className="waf-control-footer"><div><b>{waf?.engine ? `ModSecurity ${waf.engine} / OWASP CRS ${waf.crs}` : "Components are prepared automatically by the Morrow installer"}</b><p>Start with Detection or Blocking at paranoia level 1 for legacy PHP sites.</p></div><button className="primary" disabled={busy || pending || !waf?.installed} onClick={() => onConfigure({ enabled, mode, paranoiaLevel, inboundThreshold })}>{busy || pending ? "Applying..." : "Apply WAF settings"}</button></div>
+    </section>
     <section className="panel">
       <div className="panel-heading"><div><p>Active application runtimes</p><h2>PHP and Next.js versions</h2></div><span>{runtimes.length} detected</span></div>
       {runtimes.length ? <div className="runtime-grid">{runtimes.map(runtime => <div className={`runtime-card ${runtime.status}`} key={`${runtime.kind}-${runtime.service}-${runtime.version}`}><span>{runtime.kind === "PHP-FPM" ? "PHP" : "NEXT"}</span><div><p>{runtime.kind}</p><h3>{runtime.version}</h3><small>{runtime.service || runtime.path}</small></div><div className="runtime-state">{checkIcon(runtime.status)}<b>{runtime.status === "pass" ? "Patched baseline" : runtime.status === "fail" ? "Action required" : "Review"}</b></div><p className="runtime-detail">{runtime.detail}</p></div>)}</div> : <Empty title="No PHP-FPM or Next.js runtime detected" text="The agent found no active supported web runtime process." />}

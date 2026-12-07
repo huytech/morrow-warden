@@ -271,3 +271,24 @@ func phpPoolChecks(minor string) []model.SecurityCheck {
 	}
 	return checks
 }
+
+func collectWAFStatus() *model.WAFStatus {
+	raw, err := os.ReadFile("/etc/morrow-warden/waf.json")
+	if err != nil {
+		return &model.WAFStatus{Installed: false, Mode: "detection", ParanoiaLevel: 1, InboundThreshold: 5}
+	}
+	var status model.WAFStatus
+	if json.Unmarshal(raw, &status) != nil {
+		return &model.WAFStatus{Installed: false, Mode: "detection", ParanoiaLevel: 1, InboundThreshold: 5}
+	}
+	if status.Mode == "" {
+		status.Mode = "detection"
+	}
+	if status.ParanoiaLevel == 0 {
+		status.ParanoiaLevel = 1
+	}
+	if status.InboundThreshold == 0 {
+		status.InboundThreshold = 5
+	}
+	return &status
+}

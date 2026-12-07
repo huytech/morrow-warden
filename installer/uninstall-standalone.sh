@@ -4,10 +4,13 @@ PURGE=false
 [[ "${1:-}" == "--purge" ]] && PURGE=true
 [[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
 
-systemctl disable --now morrow-warden-agent.service morrow-warden-web.service morrow-warden-control-plane.service 2>/dev/null || true
-rm -f /etc/systemd/system/morrow-warden-agent.service /etc/systemd/system/morrow-warden-web.service /etc/systemd/system/morrow-warden-control-plane.service
-rm -f /usr/local/bin/morrow-warden-agent /usr/local/bin/morrow-warden-control-plane
-rm -f /usr/local/sbin/morrow-warden-reset-password /usr/local/sbin/morrow-warden-backup /usr/local/sbin/morrow-warden-uninstall
+systemctl disable --now morrow-warden-agent.service morrow-warden-web.service morrow-warden-control-plane.service morrow-warden-waf-helper.service 2>/dev/null || true
+rm -f /etc/systemd/system/morrow-warden-agent.service /etc/systemd/system/morrow-warden-web.service /etc/systemd/system/morrow-warden-control-plane.service /etc/systemd/system/morrow-warden-waf-helper.service
+rm -f /usr/local/bin/morrow-warden-agent /usr/local/bin/morrow-warden-control-plane /usr/local/bin/morrow-warden-waf-helper
+rm -f /usr/local/sbin/morrow-warden-reset-password /usr/local/sbin/morrow-warden-backup /usr/local/sbin/morrow-warden-uninstall /usr/local/sbin/morrow-warden-waf
+if [[ -f /etc/nginx/conf.d/morrow-waf.conf ]]; then
+  sed -i 's/^modsecurity on;/modsecurity off;/' /etc/nginx/conf.d/morrow-waf.conf
+fi
 rm -f /etc/nginx/sites-enabled/morrow-warden.conf /etc/nginx/sites-available/morrow-warden.conf
 rm -rf /opt/morrow-warden
 systemctl daemon-reload

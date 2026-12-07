@@ -1,0 +1,58 @@
+package main
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"sync"
+
+	"github.com/huytech/morrow-warden/internal/model"
+	"github.com/huytech/morrow-warden/internal/waf"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	_ = os.Remove(waf.SocketPath)
+	listener, err := net.Listen("unix", waf.SocketPath)
+	if err != nil {
+		logger.Error("listen", "error", err)
+		os.Exit(1)
+	}
+	_ = os.Chmod(waf.SocketPath, 0o660)
+	var mu sync.Mutex
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { write(w, 200, map[string]bool{"ok": true}) })
+	mux.HandleFunc("POST /apply", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var config model.WAFConfig
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&config) != nil {
+			write(w, 400, map[string]string{"error": "invalid WAF configuration"})
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		message, err := waf.ApplyLocal(config)
+		if err != nil {
+			logger.Warn("apply", "error", err)
+			write(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		logger.Info("WAF configuration applied", "enabled", config.Enabled, "mode", config.Mode, "paranoia", config.ParanoiaLevel, "threshold", config.InboundThreshold)
+		write(w, 200, map[string]string{"message": message})
+	})
+	logger.Info("WAF helper ready", "socket", waf.SocketPath)
+	if err := http.Serve(listener, mux); err != nil {
+		logger.Error("serve", "error", err)
+		os.Exit(1)
+	}
+}
+
+func write(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}

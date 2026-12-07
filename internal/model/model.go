@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.3.1"
+const Version = "0.4.0"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -33,6 +33,24 @@ type SecurityCheck struct {
 	Title  string `json:"title"`
 	Status string `json:"status"`
 	Detail string `json:"detail"`
+}
+
+type WAFConfig struct {
+	Enabled          bool   `json:"enabled"`
+	Mode             string `json:"mode"`
+	ParanoiaLevel    int    `json:"paranoiaLevel"`
+	InboundThreshold int    `json:"inboundThreshold"`
+}
+
+type WAFStatus struct {
+	Installed        bool      `json:"installed"`
+	Engine           string    `json:"engine,omitempty"`
+	CRS              string    `json:"crs,omitempty"`
+	Enabled          bool      `json:"enabled"`
+	Mode             string    `json:"mode,omitempty"`
+	ParanoiaLevel    int       `json:"paranoiaLevel,omitempty"`
+	InboundThreshold int       `json:"inboundThreshold,omitempty"`
+	UpdatedAt        time.Time `json:"updatedAt,omitempty"`
 }
 
 type WebRuntime struct {
@@ -75,6 +93,7 @@ type Agent struct {
 	FailedServices      []ServiceStatus     `json:"failedServices"`
 	WebRuntimes         []WebRuntime        `json:"webRuntimes"`
 	WebSecurityChecks   []SecurityCheck     `json:"webSecurityChecks"`
+	WAF                 *WAFStatus          `json:"waf,omitempty"`
 	OpenPorts           []Port              `json:"openPorts"`
 	LastSeen            time.Time           `json:"lastSeen"`
 	FirstSeen           time.Time           `json:"firstSeen"`
@@ -105,6 +124,7 @@ type Heartbeat struct {
 	FailedServices      []ServiceStatus     `json:"failedServices"`
 	WebRuntimes         []WebRuntime        `json:"webRuntimes"`
 	WebSecurityChecks   []SecurityCheck     `json:"webSecurityChecks"`
+	WAF                 *WAFStatus          `json:"waf,omitempty"`
 	OpenPorts           []Port              `json:"openPorts"`
 }
 

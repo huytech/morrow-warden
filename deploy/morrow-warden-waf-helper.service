@@ -1,0 +1,27 @@
+[Unit]
+Description=Morrow Warden privileged WAF helper
+After=network.target nginx.service
+Requires=nginx.service
+
+[Service]
+Type=simple
+User=root
+Group=morrow-warden
+RuntimeDirectory=morrow-warden-waf
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/morrow-warden-waf-helper
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/etc/nginx /etc/morrow-warden /var/log/nginx /run/nginx.pid -/var/log/modsecurity -/var/cache/modsecurity
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target
+
+
