@@ -312,6 +312,8 @@ td:last-child svg { width: 15px; }
 .table-action:disabled { cursor: not-allowed; opacity: .5; }
 .table-action svg { width: 13px; }
 .danger-text { color: var(--red); }
+.blocked-action { border-color: #b7ddd4; background: #eef9f6; color: var(--teal-dark); opacity: 1 !important; }
+.pending-action { border-color: #ead9ac; background: #fff9e9; color: #8a6212; opacity: 1 !important; }
 .mono-value { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; }
 .signal-list { padding: 4px 18px 12px; }
 .signal { display: flex; gap: 11px; padding: 14px 0; border-bottom: 1px solid var(--soft-line); }

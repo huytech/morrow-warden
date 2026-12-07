@@ -186,7 +186,7 @@ func (s *Server) overview(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) dashboard(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, 200, map[string]any{"overview": s.store.Overview(), "agents": s.store.Agents(), "events": s.store.Events(80)})
+	writeJSON(w, 200, map[string]any{"overview": s.store.Overview(), "agents": s.store.Agents(), "events": s.store.Events(80), "actions": s.store.PendingActions()})
 }
 func (s *Server) agents(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.store.Agents()) }
 
@@ -279,6 +279,10 @@ func (s *Server) addAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	action, err := s.store.AddAction(r.PathValue("id"), req)
+	if errors.Is(err, store.ErrActionAlreadyActive) || errors.Is(err, store.ErrActionPending) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, 404, "agent not found")
 		return

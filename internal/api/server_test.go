@@ -133,3 +133,25 @@ func TestDashboardSnapshot(t *testing.T) {
 		t.Fatalf("dashboard snapshot: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestDuplicateActionReturnsConflict(t *testing.T) {
+	data, _ := store.New("")
+	agent, _, _ := data.Enroll("Server", "host")
+	server, err := New(Config{AdminToken: "admin-token-123456", EnrollmentToken: "enroll-token-123456"}, data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+agent.ID+"/actions", bytes.NewBufferString(`{"type":"block_ip","target":"192.0.2.55","ttlSeconds":300}`))
+		req.Header.Set("X-Admin-Token", "admin-token-123456")
+		rec := httptest.NewRecorder()
+		server.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := request(); rec.Code != http.StatusAccepted {
+		t.Fatalf("first action: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(); rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("already pending")) {
+		t.Fatalf("duplicate action: %d %s", rec.Code, rec.Body.String())
+	}
+}

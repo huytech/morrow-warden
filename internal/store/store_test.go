@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -85,5 +86,28 @@ func TestStoreRecoversFromBackup(t *testing.T) {
 	}
 	if len(recovered.Agents()) != 1 {
 		t.Fatalf("backup recovery lost agent: %#v", recovered.Agents())
+	}
+}
+
+func TestAddActionRejectsDuplicatePendingAndActiveRules(t *testing.T) {
+	s, _ := New("")
+	agent, _, _ := s.Enroll("Server", "host")
+	req := model.ActionRequest{Type: "block_ip", Target: "192.0.2.44", TTLSeconds: 300}
+	if _, err := s.AddAction(agent.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddAction(agent.ID, req); !errors.Is(err, ErrActionPending) {
+		t.Fatalf("expected pending conflict, got %v", err)
+	}
+	if len(s.PendingActions()) != 1 {
+		t.Fatalf("expected one pending action, got %#v", s.PendingActions())
+	}
+
+	active, _, _ := s.Enroll("Active server", "active-host")
+	if err := s.Heartbeat(active.ID, model.Heartbeat{Name: "Active server", Hostname: "active-host", FirewallRules: []model.FirewallRule{{Kind: "ip", Target: req.Target}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddAction(active.ID, req); !errors.Is(err, ErrActionAlreadyActive) {
+		t.Fatalf("expected active conflict, got %v", err)
 	}
 }

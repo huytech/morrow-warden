@@ -7,6 +7,7 @@ import {
   ShieldCheck, TerminalSquare, TriangleAlert, Wifi, Wrench, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type Port = { protocol: string; address: string; port: number; process?: string };
 type SSHSource = { ip: string; attempts: number };
@@ -26,8 +27,9 @@ type Agent = {
 };
 type Overview = { totalAgents: number; onlineAgents: number; openPorts: number; failedSsh24h: number; suspiciousSignals: number; averageMemory: number };
 type EventItem = { id: string; agentId?: string; severity: string; type: string; message: string; metadata?: Record<string, unknown>; createdAt: string };
-type DashboardSnapshot = { overview: Overview; agents: Agent[]; events: EventItem[] };
-type View = "overview" | "agents" | "threats" | "firewall" | "system" | "events";
+type ActionItem = { id: string; agentId: string; type: string; target: string; status: "queued" | "running" };
+type DashboardSnapshot = { overview: Overview; agents: Agent[]; events: EventItem[]; actions: ActionItem[] };
+export type View = "overview" | "agents" | "threats" | "firewall" | "system" | "events";
 type ActionInput = { type: string; target: string; ttlSeconds: number };
 
 const emptyOverview: Overview = { totalAgents: 0, onlineAgents: 0, openPorts: 0, failedSsh24h: 0, suspiciousSignals: 0, averageMemory: 0 };
@@ -67,11 +69,13 @@ function checkIcon(status: SecurityCheck["status"]) {
   return <CircleCheck />;
 }
 
-export function Dashboard({ standalone, username }: { standalone: boolean; username: string }) {
+export function Dashboard({ standalone, username, initialView }: { standalone: boolean; username: string; initialView: View }) {
+  const router = useRouter();
   const [overview, setOverview] = useState(emptyOverview);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
-  const [view, setView] = useState<View>("overview");
+  const [actions, setActions] = useState<ActionItem[]>([]);
+  const [view, setView] = useState<View>(initialView);
   const [selected, setSelected] = useState<Agent | null>(null);
   const [actionAgent, setActionAgent] = useState<Agent | null>(null);
   const [actionOpen, setActionOpen] = useState(false);
@@ -86,7 +90,7 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
   const refresh = useCallback(async () => {
     try {
       const snapshot = await api<DashboardSnapshot>("dashboard");
-      setOverview(snapshot.overview); setAgents(snapshot.agents); setEvents(snapshot.events); setError("");
+      setOverview(snapshot.overview); setAgents(snapshot.agents); setEvents(snapshot.events); setActions(snapshot.actions || []); setError("");
       setSelected(current => current ? snapshot.agents.find(agent => agent.id === current.id) || null : current);
       setActionAgent(current => current ? snapshot.agents.find(agent => agent.id === current.id) || null : current);
     } catch (reason) {
@@ -94,6 +98,7 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
     } finally { setLoading(false); }
   }, []);
 
+  useEffect(() => { setView(initialView); }, [initialView]);
   useEffect(() => { void refresh(); const timer = setInterval(() => void refresh(), 10000); return () => clearInterval(timer); }, [refresh]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(timer); }, [notice]);
 
@@ -107,7 +112,8 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
     if (busy) return;
     setBusy(true);
     try {
-      await api(`agents/${agent.id}/actions`, { method: "POST", body: JSON.stringify(input) });
+      const action = await api<ActionItem>(`agents/${agent.id}/actions`, { method: "POST", body: JSON.stringify(input) });
+      setActions(current => [...current.filter(item => item.id !== action.id), action]);
       setActionOpen(false);
       setNotice(agent.applyEnabled ? "Firewall action queued" : "Dry run queued; apply mode is disabled");
       await refresh();
@@ -128,6 +134,13 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
     { id: "events" as const, label: "Activity", icon: Activity, count: events.length },
   ];
 
+  const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", system: "/system", events: "/activity" };
+  function navigate(next: View) {
+    setView(next);
+    setMobileNav(false);
+    router.push(routes[next]);
+  }
+
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.assign("/login");
@@ -147,7 +160,7 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
       <div className="brand"><span className="brand-mark"><Shield /></span><span><b>Morrow</b> Warden</span></div>
       <nav>
         <p>Operations</p>
-        {nav.map(item => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => { setView(item.id); setMobileNav(false); }}>
+        {nav.map(item => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => navigate(item.id)}>
           <item.icon /><span>{item.label}</span>{item.count ? <small>{Math.min(item.count, 99)}</small> : null}
         </button>)}
       </nav>
@@ -166,9 +179,9 @@ export function Dashboard({ standalone, username }: { standalone: boolean; usern
 
       <div className="content">
         {error ? <div className="error-banner"><CircleAlert /><div><b>Control plane unavailable</b><p>{error}</p></div><button onClick={() => void refresh()}>Retry</button></div> : null}
-        {view === "overview" ? <OverviewPage overview={overview} agents={agents} events={events} standalone={standalone} onView={setView} onSelect={setSelected} /> : null}
+        {view === "overview" ? <OverviewPage overview={overview} agents={agents} events={events} standalone={standalone} onView={navigate} onSelect={setSelected} /> : null}
         {view === "agents" ? <AgentsPage agents={visibleAgents} query={query} setQuery={setQuery} onSelect={setSelected} /> : null}
-        {view === "threats" ? <ThreatsPage agent={primary} busy={busy} onBlock={ip => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds: 3600 })} /> : null}
+        {view === "threats" ? <ThreatsPage agent={primary} actions={actions} busy={busy} onBlock={ip => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds: 3600 })} /> : null}
         {view === "firewall" ? <FirewallPage agent={primary} busy={busy} onNewRule={() => primary && openAction(primary)} onUnblock={rule => primary && void queueAction(primary, { type: `unblock_${rule.kind}`, target: rule.target, ttlSeconds: 60 })} /> : null}
         {view === "system" ? <SystemPage agent={primary} /> : null}
         {view === "events" ? <EventsPage events={events} agents={agents} /> : null}
@@ -241,11 +254,13 @@ function AgentsPage({ agents, query, setQuery, onSelect }: { agents: Agent[]; qu
   return <section className="panel full-panel"><div className="panel-heading agents-heading"><div><p>Inventory</p><h2>Managed servers</h2></div><label className="search"><Search /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search servers" /></label></div><AgentTable agents={agents} onSelect={onSelect} /></section>;
 }
 
-function ThreatsPage({ agent, busy, onBlock }: { agent?: Agent; busy: boolean; onBlock: (ip: string) => void }) {
+function ThreatsPage({ agent, actions, busy, onBlock }: { agent?: Agent; actions: ActionItem[]; busy: boolean; onBlock: (ip: string) => void }) {
   const [page, setPage] = useState(1);
   if (!agent) return <section className="panel full-panel"><Empty title="No server data" text="Wait for the local agent to enroll and report security telemetry." /></section>;
   const sources = agent.failedSshSources || [];
   const processes = agent.suspiciousProcesses || [];
+  const blockedIPs = new Set((agent.firewallRules || []).filter(rule => rule.kind === "ip").map(rule => rule.target));
+  const pendingIPs = new Set(actions.filter(action => action.agentId === agent.id && action.type === "block_ip" && (action.status === "queued" || action.status === "running")).map(action => action.target));
   const pageSize = 10;
   const pages = Math.max(1, Math.ceil(sources.length / pageSize));
   const current = Math.min(page, pages);
@@ -253,7 +268,11 @@ function ThreatsPage({ agent, busy, onBlock }: { agent?: Agent; busy: boolean; o
   return <div className="security-layout">
     <section className="panel threat-main">
       <div className="panel-heading"><div><p>Authentication attacks / 24h</p><h2>Failed SSH sources</h2></div><span>{agent.failedSsh24h.toLocaleString()} attempts</span></div>
-      {sources.length ? <><div className="table-wrap"><table><thead><tr><th>Source IP</th><th>Attempts</th><th>Response</th></tr></thead><tbody>{visible.map(source => <tr key={source.ip}><td><b className="mono-value">{source.ip}</b></td><td>{source.attempts.toLocaleString()}</td><td><button className="table-action danger-text" disabled={busy} onClick={() => onBlock(source.ip)}><Ban />Block 1h</button></td></tr>)}</tbody></table></div><Pagination page={current} pages={pages} onPage={setPage} /></> : <Empty title="No hostile SSH sources" text="No source IPs were found in the last 24 hours of SSH logs." />}
+      {sources.length ? <><div className="table-wrap"><table><thead><tr><th>Source IP</th><th>Attempts</th><th>Response</th></tr></thead><tbody>{visible.map(source => {
+        const blocked = blockedIPs.has(source.ip);
+        const pending = pendingIPs.has(source.ip);
+        return <tr key={source.ip}><td><b className="mono-value">{source.ip}</b></td><td>{source.attempts.toLocaleString()}</td><td><button className={`table-action ${blocked ? "blocked-action" : pending ? "pending-action" : "danger-text"}`} disabled={busy || blocked || pending} onClick={() => onBlock(source.ip)}>{blocked ? <ShieldCheck /> : pending ? <Clock3 /> : <Ban />}{blocked ? "Blocked" : pending ? "Pending" : "Block 1h"}</button></td></tr>;
+      })}</tbody></table></div><Pagination page={current} pages={pages} onPage={setPage} /></> : <Empty title="No hostile SSH sources" text="No source IPs were found in the last 24 hours of SSH logs." />}
     </section>
     <section className="panel threat-side">
       <div className="panel-heading"><div><p>Runtime inspection</p><h2>Suspicious processes</h2></div><span>{processes.length}</span></div>

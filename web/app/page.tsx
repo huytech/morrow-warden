@@ -1,9 +1,3 @@
-import { redirect } from "next/navigation";
-import { Dashboard } from "../components/dashboard";
-import { currentSession } from "../lib/auth";
+import { DashboardPage } from "../components/dashboard-page";
 
-export default async function Page() {
-  const session = await currentSession();
-  if (!session) redirect("/login");
-  return <Dashboard standalone={process.env.WARDEN_MODE === "standalone"} username={session.sub} />;
-}
+export default function Page() { return <DashboardPage initialView="overview" />; }

@@ -21,6 +21,11 @@ type snapshot struct {
 	Events  []model.Event           `json:"events"`
 }
 
+var (
+	ErrActionAlreadyActive = errors.New("matching firewall rule is already active")
+	ErrActionPending       = errors.New("matching firewall action is already pending")
+)
+
 type Store struct {
 	mu   sync.RWMutex
 	path string
@@ -192,13 +197,43 @@ func (s *Store) Overview() model.Overview {
 func (s *Store) AddAction(agentID string, req model.ActionRequest) (model.Action, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.data.Agents[agentID]; !ok {
+	agent, ok := s.data.Agents[agentID]
+	if !ok {
 		return model.Action{}, os.ErrNotExist
+	}
+	if req.Type == "block_ip" || req.Type == "block_port" {
+		kind := "ip"
+		if req.Type == "block_port" {
+			kind = "port"
+		}
+		for _, rule := range agent.FirewallRules {
+			if rule.Kind == kind && rule.Target == req.Target {
+				return model.Action{}, ErrActionAlreadyActive
+			}
+		}
+	}
+	for _, existing := range s.data.Actions {
+		if existing.AgentID == agentID && existing.Type == req.Type && existing.Target == req.Target && (existing.Status == "queued" || existing.Status == "running") {
+			return model.Action{}, ErrActionPending
+		}
 	}
 	action := model.Action{ID: "act_" + token(8), AgentID: agentID, Type: req.Type, Target: req.Target, TTLSeconds: req.TTLSeconds, Status: "queued", CreatedAt: time.Now().UTC()}
 	s.data.Actions[action.ID] = action
 	s.addEventLocked(model.Event{AgentID: agentID, Severity: "warning", Type: "action.queued", Message: req.Type + " queued", Metadata: map[string]any{"target": req.Target, "ttlSeconds": req.TTLSeconds}})
 	return action, s.persistLocked()
+}
+
+func (s *Store) PendingActions() []model.Action {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	values := make([]model.Action, 0)
+	for _, action := range s.data.Actions {
+		if action.Status == "queued" || action.Status == "running" {
+			values = append(values, action)
+		}
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].CreatedAt.Before(values[j].CreatedAt) })
+	return values
 }
 
 func (s *Store) NextAction(agentID string) *model.Action {
