@@ -8,7 +8,7 @@ echo
 read -r -s -p "Confirm password: " CONFIRM
 echo
 [[ "$PASSWORD" == "$CONFIRM" ]] || { echo "Passwords do not match." >&2; exit 1; }
-(( ${#PASSWORD} >= 12 )) || { echo "Password must contain at least 12 characters." >&2; exit 1; }
+(( ${#PASSWORD} >= 10 )) || { echo "Password must contain at least 10 characters." >&2; exit 1; }
 HASH="$(python3 - "$PASSWORD" <<'PY'
 import base64, hashlib, os, sys
 salt = os.urandom(16)

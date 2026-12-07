@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.2.2}"
+VERSION="${WARDEN_VERSION:-0.2.3}"
 SERVER_IP=""
 HTTPS_PORT="8443"
 APPLY=false
@@ -151,7 +151,7 @@ chmod 0600 "$CONTROL_ENV"
 
 if [[ ! -f "$WEB_ENV" || -n "$ADMIN_PASSWORD" ]] || ! grep -q '^WARDEN_ADMIN_PASSWORD_HASH=' "$WEB_ENV" 2>/dev/null || ! grep -q '^WARDEN_SESSION_SECRET=' "$WEB_ENV" 2>/dev/null; then
   [[ -n "$ADMIN_PASSWORD" ]] || ADMIN_PASSWORD="$(openssl rand -hex 10)"
-  (( ${#ADMIN_PASSWORD} >= 12 )) || { echo "MORROW_WARDEN_ADMIN_PASSWORD must contain at least 12 characters." >&2; exit 1; }
+  (( ${#ADMIN_PASSWORD} >= 10 )) || { echo "MORROW_WARDEN_ADMIN_PASSWORD must contain at least 10 characters." >&2; exit 1; }
   PASSWORD_HASH="$(python3 - "$ADMIN_PASSWORD" <<'PY'
 import base64, hashlib, os, sys
 salt = os.urandom(16)
