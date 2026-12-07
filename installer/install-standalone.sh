@@ -273,9 +273,10 @@ ln -sfn /etc/nginx/sites-available/morrow-warden.conf /etc/nginx/sites-enabled/m
 nginx -t
 
 systemctl daemon-reload
-systemctl enable --now morrow-warden-control-plane.service
-systemctl enable --now morrow-warden-web.service
-systemctl enable --now morrow-warden-agent.service
+systemctl enable morrow-warden-control-plane.service morrow-warden-web.service morrow-warden-agent.service >/dev/null
+systemctl restart morrow-warden-control-plane.service
+systemctl restart morrow-warden-web.service
+systemctl restart morrow-warden-agent.service
 systemctl reload nginx
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
