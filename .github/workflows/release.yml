@@ -1,0 +1,37 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: go test ./...
+      - name: Build agent
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          go build -trimpath -ldflags="-s -w" -o morrow-warden-agent ./cmd/agent
+          tar -czf "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz" morrow-warden-agent
+          sha256sum "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz" > "morrow-warden-agent_${VERSION}_linux_${GOARCH}.tar.gz.sha256"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            morrow-warden-agent_*.tar.gz
+            morrow-warden-agent_*.sha256

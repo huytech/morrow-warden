@@ -1,0 +1,99 @@
+package main
+
+import (
+	"flag"
+	"log/slog"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
+
+	warden "github.com/huytech/morrow-warden/internal/agent"
+	"github.com/huytech/morrow-warden/internal/firewall"
+	"github.com/huytech/morrow-warden/internal/model"
+)
+
+func main() {
+	configPath := flag.String("config", "/etc/morrow-warden/agent.json", "agent configuration path")
+	once := flag.Bool("once", false, "send one heartbeat and exit")
+	flag.Parse()
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	config, err := warden.LoadConfig(*configPath)
+	if err != nil {
+		logger.Error("load config", "error", err)
+		os.Exit(1)
+	}
+	client := warden.NewClient(config.ServerURL, config.AgentToken)
+	if config.AgentToken == "" {
+		host, _ := os.Hostname()
+		enrolled, err := client.Enroll(model.EnrollRequest{Token: config.EnrollmentToken, Name: config.Name, Hostname: host})
+		if err != nil {
+			logger.Error("enroll", "error", err)
+			os.Exit(1)
+		}
+		config.AgentID, config.AgentToken, config.EnrollmentToken = enrolled.AgentID, enrolled.AgentToken, ""
+		if err := config.Save(); err != nil {
+			logger.Error("save credentials", "error", err)
+			os.Exit(1)
+		}
+		client.Token = config.AgentToken
+		logger.Info("agent enrolled", "agentId", config.AgentID)
+	}
+	manager := firewall.New(config.ProtectedPorts)
+	run := func() {
+		hb := warden.Collect(config.Name, config.ApplyEnabled)
+		if err := client.Heartbeat(hb); err != nil {
+			logger.Error("heartbeat", "error", err)
+			return
+		}
+		action, err := client.NextAction()
+		if err != nil {
+			logger.Error("poll action", "error", err)
+			return
+		}
+		if action == nil {
+			return
+		}
+		result := model.ActionResult{Status: "completed"}
+		if !config.ApplyEnabled {
+			result.Message = "observe-only mode: action validated but not applied"
+		} else if runtime.GOOS != "linux" {
+			result.Status = "failed"
+			result.Message = "firewall actions require Linux"
+		} else {
+			message, err := manager.Apply(action.Type, action.Target, action.TTLSeconds)
+			if err != nil {
+				result.Status = "failed"
+				result.Message = err.Error()
+			} else {
+				result.Message = message
+				if result.Message == "" {
+					result.Message = "firewall action applied"
+				}
+			}
+		}
+		if err := client.Complete(action.ID, result); err != nil {
+			logger.Error("report action", "error", err)
+		} else {
+			logger.Info("action finished", "id", action.ID, "status", result.Status)
+		}
+	}
+	run()
+	if *once {
+		return
+	}
+	ticker := time.NewTicker(config.Interval)
+	defer ticker.Stop()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	for {
+		select {
+		case <-ticker.C:
+			run()
+		case <-stop:
+			logger.Info("agent stopped")
+			return
+		}
+	}
+}

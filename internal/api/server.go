@@ -1,0 +1,295 @@
+package api
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/huytech/morrow-warden/internal/model"
+	"github.com/huytech/morrow-warden/internal/store"
+)
+
+type Config struct {
+	AdminToken      string
+	EnrollmentToken string
+	WebOrigin       string
+	PublicURL       string
+	Repository      string
+}
+
+type Server struct {
+	config Config
+	store  *store.Store
+	log    *slog.Logger
+	mux    *http.ServeMux
+}
+
+func New(config Config, data *store.Store, logger *slog.Logger) (*Server, error) {
+	if len(config.AdminToken) < 16 || len(config.EnrollmentToken) < 16 {
+		return nil, errors.New("admin and enrollment tokens must contain at least 16 characters")
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	s := &Server{config: config, store: data, log: logger, mux: http.NewServeMux()}
+	s.routes()
+	return s, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.securityHeaders(s.cors(s.accessLog(s.mux)))
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, map[string]any{"status": "ok", "version": model.Version})
+	})
+	s.mux.HandleFunc("POST /api/v1/enroll", s.enroll)
+	s.mux.HandleFunc("POST /api/v1/agent/heartbeat", s.agent(s.heartbeat))
+	s.mux.HandleFunc("GET /api/v1/agent/actions", s.agent(s.nextAction))
+	s.mux.HandleFunc("POST /api/v1/agent/actions/{id}/result", s.agent(s.actionResult))
+	s.mux.HandleFunc("GET /api/v1/overview", s.admin(s.overview))
+	s.mux.HandleFunc("GET /api/v1/agents", s.admin(s.agents))
+	s.mux.HandleFunc("GET /api/v1/events", s.admin(s.events))
+	s.mux.HandleFunc("GET /api/v1/install-command", s.admin(s.installCommand))
+	s.mux.HandleFunc("POST /api/v1/agents/{id}/actions", s.admin(s.addAction))
+}
+
+func secureEqual(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func bearer(r *http.Request) string {
+	value := r.Header.Get("Authorization")
+	if strings.HasPrefix(value, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(value, "Bearer "))
+	}
+	return ""
+}
+
+func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !secureEqual(r.Header.Get("X-Admin-Token"), s.config.AdminToken) {
+			writeError(w, 401, "admin authentication required")
+			return
+		}
+		next(w, r)
+	}
+}
+
+type agentHandler func(http.ResponseWriter, *http.Request, string)
+
+func (s *Server) agent(next agentHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := s.store.AgentForToken(bearer(r))
+		if !ok {
+			writeError(w, 401, "agent authentication required")
+			return
+		}
+		next(w, r, id)
+	}
+}
+
+func decode(r *http.Request, target any) error {
+	r.Body = http.MaxBytesReader(nil, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
+	var req model.EnrollRequest
+	if err := decode(r, &req); err != nil {
+		writeError(w, 400, "invalid enrollment request")
+		return
+	}
+	if !secureEqual(req.Token, s.config.EnrollmentToken) {
+		writeError(w, 403, "invalid enrollment token")
+		return
+	}
+	req.Name, req.Hostname = strings.TrimSpace(req.Name), strings.TrimSpace(req.Hostname)
+	if req.Hostname == "" {
+		writeError(w, 400, "hostname is required")
+		return
+	}
+	if req.Name == "" {
+		req.Name = req.Hostname
+	}
+	if len(req.Name) > 80 || len(req.Hostname) > 255 {
+		writeError(w, 400, "agent identity is too long")
+		return
+	}
+	agent, token, err := s.store.Enroll(req.Name, req.Hostname)
+	if err != nil {
+		writeError(w, 500, "could not persist enrollment")
+		return
+	}
+	writeJSON(w, 201, model.EnrollResponse{AgentID: agent.ID, AgentToken: token, Version: model.Version})
+}
+
+func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, agentID string) {
+	var hb model.Heartbeat
+	if err := decode(r, &hb); err != nil {
+		writeError(w, 400, "invalid heartbeat")
+		return
+	}
+	if err := s.store.Heartbeat(agentID, hb); err != nil {
+		writeError(w, 404, "agent not found")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"accepted": true, "serverTime": time.Now().UTC()})
+}
+
+func (s *Server) nextAction(w http.ResponseWriter, _ *http.Request, agentID string) {
+	action := s.store.NextAction(agentID)
+	if action == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, 200, action)
+}
+
+func (s *Server) actionResult(w http.ResponseWriter, r *http.Request, agentID string) {
+	var result model.ActionResult
+	if err := decode(r, &result); err != nil {
+		writeError(w, 400, "invalid action result")
+		return
+	}
+	if err := s.store.CompleteAction(agentID, r.PathValue("id"), result); err != nil {
+		writeError(w, 404, "action not found")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"accepted": true})
+}
+
+func (s *Server) overview(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, 200, s.store.Overview())
+}
+func (s *Server) agents(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.store.Agents()) }
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	writeJSON(w, 200, s.store.Events(limit))
+}
+
+func (s *Server) installCommand(w http.ResponseWriter, _ *http.Request) {
+	publicURL := strings.TrimRight(s.config.PublicURL, "/")
+	if publicURL == "" {
+		writeError(w, 503, "public URL is not configured")
+		return
+	}
+	repository := s.config.Repository
+	if repository == "" {
+		repository = "huytech/morrow-warden"
+	}
+	command := fmt.Sprintf("curl -fsSL https://raw.githubusercontent.com/%s/main/installer/install.sh | sudo bash -s -- --server %s --token %s --version %s", repository, publicURL, s.config.EnrollmentToken, model.Version)
+	writeJSON(w, 200, map[string]string{"command": command, "version": model.Version})
+}
+
+func validateAction(req model.ActionRequest) error {
+	if req.TTLSeconds < 60 || req.TTLSeconds > 86400 {
+		return errors.New("TTL must be between 60 seconds and 24 hours")
+	}
+	switch req.Type {
+	case "block_ip", "unblock_ip":
+		ip := net.ParseIP(req.Target)
+		if ip == nil || ip.To4() == nil {
+			return errors.New("target must be an IPv4 address")
+		}
+	case "block_port", "unblock_port":
+		port, err := strconv.Atoi(req.Target)
+		if err != nil || port < 1 || port > 65535 {
+			return errors.New("target must be a TCP port")
+		}
+		if port == 22 {
+			return errors.New("SSH port 22 is protected")
+		}
+	default:
+		return errors.New("unsupported action type")
+	}
+	return nil
+}
+
+func (s *Server) addAction(w http.ResponseWriter, r *http.Request) {
+	var req model.ActionRequest
+	if err := decode(r, &req); err != nil {
+		writeError(w, 400, "invalid action request")
+		return
+	}
+	if err := validateAction(req); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	action, err := s.store.AddAction(r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, 404, "agent not found")
+		return
+	}
+	writeJSON(w, 202, action)
+}
+
+func (s *Server) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.config.WebOrigin != "" && r.Header.Get("Origin") == s.config.WebOrigin {
+			w.Header().Set("Access-Control-Allow-Origin", s.config.WebOrigin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Admin-Token")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) accessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		next.ServeHTTP(w, r)
+		s.log.Info("http request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(started))
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func ListenAddress(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "127.0.0.1:9080"
+	}
+	if _, _, err := net.SplitHostPort(value); err != nil {
+		panic(fmt.Sprintf("invalid listen address: %v", err))
+	}
+	return value
+}

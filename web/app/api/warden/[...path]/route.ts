@@ -1,0 +1,32 @@
+import { NextRequest, NextResponse } from "next/server";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  const { path } = await context.params;
+  const base = (process.env.WARDEN_API_URL || "http://127.0.0.1:9080").replace(/\/$/, "");
+  const token = process.env.WARDEN_ADMIN_TOKEN;
+  if (!token) return NextResponse.json({ error: "Dashboard is not configured" }, { status: 503 });
+  const url = new URL(`${base}/api/v1/${path.join("/")}`);
+  request.nextUrl.searchParams.forEach((value, key) => url.searchParams.append(key, value));
+  const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+  try {
+    const response = await fetch(url, {
+      method: request.method,
+      headers: { "Content-Type": request.headers.get("content-type") || "application/json", "X-Admin-Token": token },
+      body,
+      cache: "no-store",
+      signal: AbortSignal.timeout(12000),
+    });
+    return new NextResponse(response.body, {
+      status: response.status,
+      headers: { "Content-Type": response.headers.get("content-type") || "application/json", "Cache-Control": "no-store" },
+    });
+  } catch {
+    return NextResponse.json({ error: "Morrow Warden API is unavailable" }, { status: 502 });
+  }
+}
+
+export const GET = proxy;
+export const POST = proxy;

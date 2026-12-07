@@ -1,0 +1,76 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/huytech/morrow-warden/internal/model"
+	"github.com/huytech/morrow-warden/internal/store"
+)
+
+func TestEnrollmentAndProtectedEndpoints(t *testing.T) {
+	data, _ := store.New("")
+	server, err := New(Config{AdminToken: "admin-token-123456", EnrollmentToken: "enroll-token-123456"}, data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(model.EnrollRequest{Token: "enroll-token-123456", Name: "Server", Hostname: "host"})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/enroll", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != 201 {
+		t.Fatalf("enroll status %d: %s", rec.Code, rec.Body.String())
+	}
+	var enrolled model.EnrollResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &enrolled)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/agent/heartbeat", bytes.NewBufferString(`{"name":"Server","hostname":"host"}`))
+	req.Header.Set("Authorization", "Bearer "+enrolled.AgentToken)
+	rec = httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("heartbeat status %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil)
+	rec = httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Fatalf("expected protected endpoint, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/agents", nil)
+	req.Header.Set("X-Admin-Token", "admin-token-123456")
+	rec = httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("agents status %d", rec.Code)
+	}
+}
+
+func TestActionValidationProtectsSSH(t *testing.T) {
+	if err := validateAction(model.ActionRequest{Type: "block_port", Target: "22", TTLSeconds: 300}); err == nil {
+		t.Fatal("port 22 must be protected")
+	}
+	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "not-an-ip", TTLSeconds: 300}); err == nil {
+		t.Fatal("invalid IP accepted")
+	}
+	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "192.0.2.5", TTLSeconds: 300}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallCommandUsesConfiguredPublicURL(t *testing.T) {
+	data, _ := store.New("")
+	server, err := New(Config{AdminToken: "admin-token-123456", EnrollmentToken: "enroll-token-123456", PublicURL: "https://warden.example.com", Repository: "huytech/morrow-warden"}, data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/install-command", nil)
+	req.Header.Set("X-Admin-Token", "admin-token-123456")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 || !bytes.Contains(rec.Body.Bytes(), []byte("--server https://warden.example.com")) {
+		t.Fatalf("install command: %d %s", rec.Code, rec.Body.String())
+	}
+}
