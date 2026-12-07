@@ -64,6 +64,7 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		hb.FailedServices = append([]model.ServiceStatus(nil), c.slow.FailedServices...)
 		hb.WebRuntimes = append([]model.WebRuntime(nil), c.slow.WebRuntimes...)
 		hb.WebSecurityChecks = append([]model.SecurityCheck(nil), c.slow.WebSecurityChecks...)
+		hb.WAFEvents = append([]model.WAFEvent(nil), c.slow.WAFEvents...)
 	}
 	hb.WAF = collectWAFStatus()
 	return hb
@@ -133,6 +134,7 @@ func collectLinuxSlow(hb *model.Heartbeat) {
 	hb.SecurityChecks = collectSecurityChecks(*hb)
 	hb.WebRuntimes = collectWebRuntimes()
 	hb.WebSecurityChecks = collectWebSecurityChecks(hb.WebRuntimes, hb.OpenPorts)
+	hb.WAFEvents = collectWAFEvents()
 }
 
 func commandOutput(timeout time.Duration, name string, args ...string) ([]byte, error) {

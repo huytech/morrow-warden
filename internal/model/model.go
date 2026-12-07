@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.4.1"
+const Version = "0.4.2"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -79,6 +79,17 @@ type WAFStatus struct {
 	UpdatedAt          time.Time      `json:"updatedAt,omitempty"`
 }
 
+type WAFEvent struct {
+	ID       string    `json:"id"`
+	Time     time.Time `json:"time"`
+	Blocked  bool      `json:"blocked"`
+	Host     string    `json:"host"`
+	URI      string    `json:"uri"`
+	ClientIP string    `json:"clientIp"`
+	RuleIDs  []int     `json:"ruleIds"`
+	Messages []string  `json:"messages"`
+}
+
 type WebRuntime struct {
 	Kind    string `json:"kind"`
 	Version string `json:"version"`
@@ -120,6 +131,7 @@ type Agent struct {
 	WebRuntimes         []WebRuntime        `json:"webRuntimes"`
 	WebSecurityChecks   []SecurityCheck     `json:"webSecurityChecks"`
 	WAF                 *WAFStatus          `json:"waf,omitempty"`
+	WAFEvents           []WAFEvent          `json:"wafEvents"`
 	OpenPorts           []Port              `json:"openPorts"`
 	LastSeen            time.Time           `json:"lastSeen"`
 	FirstSeen           time.Time           `json:"firstSeen"`
@@ -151,6 +163,7 @@ type Heartbeat struct {
 	WebRuntimes         []WebRuntime        `json:"webRuntimes"`
 	WebSecurityChecks   []SecurityCheck     `json:"webSecurityChecks"`
 	WAF                 *WAFStatus          `json:"waf,omitempty"`
+	WAFEvents           []WAFEvent          `json:"wafEvents"`
 	OpenPorts           []Port              `json:"openPorts"`
 }
 

@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.4.1}"
+VERSION="${WARDEN_VERSION:-0.4.2}"
 SERVER_IP=""
 HTTPS_PORT="8443"
 APPLY=false
@@ -90,7 +90,7 @@ if (( ${#packages[@]} > 0 )); then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${packages[@]}"
 fi
 id morrow-warden >/dev/null 2>&1 || useradd --system --home /var/lib/morrow-warden --shell /usr/sbin/nologin morrow-warden
-usermod -a -G systemd-journal morrow-warden 2>/dev/null || true
+usermod -a -G systemd-journal,adm morrow-warden 2>/dev/null || true
 install -d -o root -g root -m 0755 /opt/morrow-warden /opt/morrow-warden/runtime
 install -d -o morrow-warden -g morrow-warden -m 0750 /etc/morrow-warden /var/lib/morrow-warden
 install -o root -g root -m 0755 "${RELEASE_DIR}/morrow-warden-control-plane" /usr/local/bin/morrow-warden-control-plane

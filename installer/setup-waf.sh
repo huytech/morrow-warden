@@ -90,6 +90,8 @@ Include $MODSEC_DIR/coreruleset/rules/*.conf
 Include $MODSEC_DIR/morrow-after.conf
 EOF
 install -d -o www-data -g adm -m0750 /var/log/modsecurity /var/log/modsecurity/audit
+setfacl -R -m g:morrow-warden:rX -m m:rX /var/log/modsecurity/audit
+setfacl -m d:g:morrow-warden:rX -m d:m:rX /var/log/modsecurity/audit
 install -d -o www-data -g www-data -m0750 /var/cache/modsecurity/tmp /var/cache/modsecurity/data
 : >/var/log/modsecurity/audit-index.log; chown www-data:adm /var/log/modsecurity/audit-index.log; chmod 0640 /var/log/modsecurity/audit-index.log
 python3 - /etc/nginx/nginx.conf "$MODULE" <<'PY'

@@ -16,6 +16,7 @@ type SecurityCheck = { id: string; title: string; status: "pass" | "warn" | "fai
 type ServiceStatus = { name: string; state: string; description?: string };
 type WebRuntime = { kind: string; version: string; status: "pass" | "warn" | "fail"; detail: string; service?: string; path?: string };
 type WAFExclusion = { host: string; path?: string; ruleIds: number[]; target?: string };
+type WAFEvent = { id: string; time: string; blocked: boolean; host: string; uri: string; clientIp: string; ruleIds: number[]; messages: string[] };
 type WAFStatus = { installed: boolean; engine?: string; crs?: string; enabled: boolean; mode?: "detection" | "blocking"; scope?: "all" | "php" | "selected"; sites?: string[]; availableSites?: string[]; paranoiaLevel?: number; inboundThreshold?: number; outboundThreshold?: number; requestBodyLimitMb?: number; responseInspection?: boolean; auditLogging?: boolean; trustedIps?: string[]; excludedRuleIds?: number[]; exclusions?: WAFExclusion[]; updatedAt?: string };
 type Agent = {
   id: string; name: string; hostname: string; os: string; kernel: string; arch: string;
@@ -24,7 +25,7 @@ type Agent = {
   failedSsh24h: number; suspiciousCount: number; rebootRequired: boolean;
   failedSshSources?: SSHSource[]; suspiciousProcesses?: SuspiciousProcess[];
   firewallRules?: FirewallRule[]; securityChecks?: SecurityCheck[];
-  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; waf?: WAFStatus; openPorts: Port[]; lastSeen: string;
+  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; waf?: WAFStatus; wafEvents?: WAFEvent[]; openPorts: Port[]; lastSeen: string;
   firstSeen: string; status: string;
 };
 type Overview = { totalAgents: number; onlineAgents: number; openPorts: number; failedSsh24h: number; suspiciousSignals: number; averageMemory: number };
@@ -331,6 +332,9 @@ function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: b
   const [newPath, setNewPath] = useState("");
   const [newRules, setNewRules] = useState("");
   const [newTarget, setNewTarget] = useState("");
+  const [logQuery, setLogQuery] = useState("");
+  const [logMode, setLogMode] = useState<"all" | "blocked" | "detected">("all");
+  const [logPage, setLogPage] = useState(1);
   useEffect(() => {
     if (!waf) return;
     setEnabled(waf.enabled); setMode(waf.mode || "detection"); setScope(waf.scope || "all"); setSelectedSites(waf.sites || []);
@@ -341,6 +345,11 @@ function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: b
   if (!agent) return <section className="panel full-panel"><Empty title="No WAF telemetry" text="Wait for the local agent to report ModSecurity status." /></section>;
   const availableSites = waf?.availableSites || [];
   const visibleSites = availableSites.filter(host => host.toLowerCase().includes(siteQuery.trim().toLowerCase()));
+  const logNeedle = logQuery.trim().toLowerCase();
+  const filteredLogs = (agent.wafEvents || []).filter(event => (logMode === "all" || (logMode === "blocked" ? event.blocked : !event.blocked)) && (!logNeedle || `${event.host} ${event.uri} ${event.clientIp} ${event.ruleIds.join(" ")} ${event.messages.join(" ")}`.toLowerCase().includes(logNeedle)));
+  const logPages = Math.max(1, Math.ceil(filteredLogs.length / 15));
+  const currentLogPage = Math.min(logPage, logPages);
+  const visibleLogs = filteredLogs.slice((currentLogPage - 1) * 15, currentLogPage * 15);
   const parseList = (value: string) => value.split(/[,\s]+/).map(item => item.trim()).filter(Boolean);
   const parseIDs = (value: string) => parseList(value).map(Number).filter(value => Number.isInteger(value) && value > 0);
   function addExclusion() {
@@ -371,6 +380,7 @@ function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: b
     {scope === "selected" ? <section className="panel"><div className="panel-heading"><div><p>Site coverage</p><h2>Select protected websites</h2></div><label className="search"><Search /><input value={siteQuery} onChange={event => setSiteQuery(event.target.value)} placeholder="Search domains" /></label></div><div className="site-policy-grid">{visibleSites.map(host => <button key={host} className={selectedSites.includes(host) ? "selected" : ""} onClick={() => setSelectedSites(current => current.includes(host) ? current.filter(item => item !== host) : [...current, host])}><span>{selectedSites.includes(host) ? <CircleCheck /> : <span />}</span><b>{host}</b></button>)}</div></section> : null}
     <section className="panel"><div className="panel-heading"><div><p>Compatibility</p><h2>Trusted sources and global exclusions</h2></div><span>Use only for verified false positives</span></div><div className="waf-text-grid"><label><span>Trusted IP or CIDR</span><input value={trustedIPs} onChange={event => setTrustedIPs(event.target.value)} placeholder="203.0.113.10, 10.0.0.0/8" /></label><label><span>Globally excluded rule IDs</span><input value={excludedIDs} onChange={event => setExcludedIDs(event.target.value)} placeholder="941100, 942100" /></label></div></section>
     <section className="panel"><div className="panel-heading"><div><p>Fine-grained tuning</p><h2>Website rule exclusions</h2></div><span>{exclusions.length} exclusions</span></div><div className="exclusion-editor"><input value={newHost} onChange={event => setNewHost(event.target.value)} placeholder="Domain or *" /><input value={newPath} onChange={event => setNewPath(event.target.value)} placeholder="Path prefix, e.g. /api/search" /><input value={newRules} onChange={event => setNewRules(event.target.value)} placeholder="Rule IDs" /><input value={newTarget} onChange={event => setNewTarget(event.target.value)} placeholder="Optional target, e.g. ARGS:q" /><button onClick={addExclusion}>Add exclusion</button></div>{exclusions.length ? <div className="exclusion-list">{exclusions.map((item,index) => <div key={`${item.host}-${item.path}-${index}`}><div><b>{item.host}{item.path || ""}</b><p>Rules {item.ruleIds.join(", ")}{item.target ? ` / target ${item.target}` : ""}</p></div><button onClick={() => setExclusions(current => current.filter((_,itemIndex) => itemIndex !== index))}><X />Remove</button></div>)}</div> : <Empty title="No fine-grained exclusions" text="Add an exclusion only after confirming a legitimate request is blocked by a specific CRS rule." />}</section>
+    <section className="panel"><div className="panel-heading waf-log-heading"><div><p>OWASP CRS audit</p><h2>Detected and blocked requests</h2></div><div className="waf-log-tools"><label className="search"><Search /><input value={logQuery} onChange={event => { setLogQuery(event.target.value); setLogPage(1); }} placeholder="Domain, path, IP or rule" /></label><div className="log-filter">{(["all","blocked","detected"] as const).map(value => <button key={value} className={logMode === value ? "active" : ""} onClick={() => { setLogMode(value); setLogPage(1); }}>{value}</button>)}</div></div></div>{visibleLogs.length ? <><div className="table-wrap waf-log-table"><table><thead><tr><th>Time</th><th>Website / request</th><th>Source</th><th>Rules</th><th>Result</th></tr></thead><tbody>{visibleLogs.map(event => <tr key={event.id}><td><span className="log-time">{new Date(event.time).toLocaleString()}</span></td><td><b>{event.host || "unknown host"}</b><small>{event.uri || "/"}</small><p>{event.messages[0] || "OWASP CRS rule matched"}</p></td><td><code>{event.clientIp || "unknown"}</code></td><td><span className="rule-ids">{event.ruleIds.length ? event.ruleIds.join(", ") : "score"}</span></td><td><span className={`waf-result ${event.blocked ? "blocked" : "detected"}`}>{event.blocked ? "Blocked" : "Detected"}</span></td></tr>)}</tbody></table></div><Pagination page={currentLogPage} pages={logPages} onPage={setLogPage} /></> : <Empty title="No matching OWASP events" text="Detected and blocked requests will appear here after the agent reads the ModSecurity audit stream." />}</section>
     <section className="waf-apply-bar"><div><b>{enabled ? `${mode} mode / ${scope} scope` : "WAF disabled"}</b><p>Changes are queued through the agent and applied by the root-scoped helper.</p></div><button className="primary" disabled={busy || pending || !waf?.installed} onClick={apply}>{busy || pending ? "Applying..." : "Apply WAF policy"}</button></section>
   </div>;
 }

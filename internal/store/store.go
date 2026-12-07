@@ -148,7 +148,7 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	agent.DiskUsedPct, agent.RebootRequired = hb.DiskUsedPct, hb.RebootRequired
 	agent.FailedSSHSources, agent.SuspiciousProcesses = hb.FailedSSHSources, hb.SuspiciousProcesses
 	agent.FirewallRules, agent.SecurityChecks, agent.FailedServices = hb.FirewallRules, hb.SecurityChecks, hb.FailedServices
-	agent.WebRuntimes, agent.WebSecurityChecks, agent.WAF = hb.WebRuntimes, hb.WebSecurityChecks, hb.WAF
+	agent.WebRuntimes, agent.WebSecurityChecks, agent.WAF, agent.WAFEvents = hb.WebRuntimes, hb.WebSecurityChecks, hb.WAF, hb.WAFEvents
 	agent.LastSeen, agent.Status = time.Now().UTC(), "online"
 	s.data.Agents[id] = agent
 	if hadHeartbeat && hb.FailedSSH24h >= previousSSH+10 {
