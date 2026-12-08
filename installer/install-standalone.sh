@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.6.3}"
+VERSION="${WARDEN_VERSION:-0.6.4}"
 SERVER_IP=""
 HTTPS_PORT="8443"
 APPLY=false

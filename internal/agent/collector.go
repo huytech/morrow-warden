@@ -27,6 +27,8 @@ type Collector struct {
 	slow      model.Heartbeat
 	lastWAF   time.Time
 	wafEvents []model.WAFEvent
+	lastSites time.Time
+	webSites  []model.WebSitePolicy
 }
 
 func NewCollector() *Collector { return &Collector{} }
@@ -67,8 +69,12 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		hb.FailedServices = append([]model.ServiceStatus(nil), c.slow.FailedServices...)
 		hb.WebRuntimes = append([]model.WebRuntime(nil), c.slow.WebRuntimes...)
 		hb.WebSecurityChecks = append([]model.SecurityCheck(nil), c.slow.WebSecurityChecks...)
-		hb.WebSites = append([]model.WebSitePolicy(nil), c.slow.WebSites...)
 	}
+	if c.lastSites.IsZero() || time.Since(c.lastSites) >= 10*time.Second {
+		c.webSites = nginxsite.Collect()
+		c.lastSites = time.Now()
+	}
+	hb.WebSites = append([]model.WebSitePolicy(nil), c.webSites...)
 	hb.WAF = collectWAFStatus()
 	if c.lastWAF.IsZero() || time.Since(c.lastWAF) >= 10*time.Second {
 		c.wafEvents = collectWAFEvents()
@@ -130,7 +136,6 @@ func collectLinuxFast(hb *model.Heartbeat) {
 }
 
 func collectLinuxSlow(hb *model.Heartbeat) {
-	hb.WebSites = nginxsite.Collect()
 	if raw, err := commandOutput(6*time.Second, "journalctl", "-u", "ssh", "-u", "sshd", "--since", "24 hours ago", "--no-pager", "-o", "cat"); err == nil {
 		hb.FailedSSHSources, hb.FailedSSH24h = parseSSHFailures(string(raw))
 	}
