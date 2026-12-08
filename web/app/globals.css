@@ -609,3 +609,4 @@ td:last-child svg { width: 15px; }
 .ban-count { display: inline-grid; min-width: 30px; height: 27px; place-items: center; border-radius: 7px; background: #f0f5f3; color: #52645e; font-size: 10px; font-weight: 750; }
 .ban-count.blacklisted { background: var(--red-soft); color: var(--red); }
 @media (max-width: 760px) { .auto-defense-banner { align-items: stretch; flex-direction: column; } .threat-tools { align-items: stretch; flex-direction: column; } .threat-tools .search { width: 100%; } }
+.attempt-total { display: block; font-size: 12px; }
