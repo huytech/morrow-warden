@@ -16,13 +16,15 @@ import (
 )
 
 type snapshot struct {
-	Agents            map[string]model.Agent                  `json:"agents"`
-	Tokens            map[string]string                       `json:"tokens"`
-	Actions           map[string]model.Action                 `json:"actions"`
-	Events            []model.Event                           `json:"events"`
-	Threats           map[string]map[string]model.ThreatActor `json:"threats,omitempty"`
-	ThreatSeen        map[string]map[string]time.Time         `json:"threatSeen,omitempty"`
-	SSHThreatCounters map[string]map[string]int               `json:"sshThreatCounters,omitempty"`
+	Agents              map[string]model.Agent                  `json:"agents"`
+	Tokens              map[string]string                       `json:"tokens"`
+	Actions             map[string]model.Action                 `json:"actions"`
+	Events              []model.Event                           `json:"events"`
+	Threats             map[string]map[string]model.ThreatActor `json:"threats,omitempty"`
+	ThreatSeen          map[string]map[string]time.Time         `json:"threatSeen,omitempty"`
+	SSHThreatCounters   map[string]map[string]int               `json:"sshThreatCounters,omitempty"`
+	AutoDefensePolicies map[string]model.AutoDefensePolicy      `json:"autoDefensePolicies,omitempty"`
+	TrustedOperatorIPs  map[string]time.Time                    `json:"trustedOperatorIps,omitempty"`
 }
 
 var (
@@ -37,7 +39,7 @@ type Store struct {
 }
 
 func New(path string) (*Store, error) {
-	s := &Store{path: path, data: snapshot{Agents: map[string]model.Agent{}, Tokens: map[string]string{}, Actions: map[string]model.Action{}, Threats: map[string]map[string]model.ThreatActor{}, ThreatSeen: map[string]map[string]time.Time{}, SSHThreatCounters: map[string]map[string]int{}}}
+	s := &Store{path: path, data: snapshot{Agents: map[string]model.Agent{}, Tokens: map[string]string{}, Actions: map[string]model.Action{}, Threats: map[string]map[string]model.ThreatActor{}, ThreatSeen: map[string]map[string]time.Time{}, SSHThreatCounters: map[string]map[string]int{}, AutoDefensePolicies: map[string]model.AutoDefensePolicy{}, TrustedOperatorIPs: map[string]time.Time{}}}
 	if path == "" {
 		return s, nil
 	}
@@ -71,6 +73,12 @@ func New(path string) (*Store, error) {
 	}
 	if s.data.SSHThreatCounters == nil {
 		s.data.SSHThreatCounters = map[string]map[string]int{}
+	}
+	if s.data.AutoDefensePolicies == nil {
+		s.data.AutoDefensePolicies = map[string]model.AutoDefensePolicy{}
+	}
+	if s.data.TrustedOperatorIPs == nil {
+		s.data.TrustedOperatorIPs = map[string]time.Time{}
 	}
 	return s, nil
 }
@@ -160,7 +168,8 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	agent.FailedSSH24h, agent.SuspiciousCount, agent.OpenPorts = hb.FailedSSH24h, hb.SuspiciousCount, hb.OpenPorts
 	agent.DiskUsedPct, agent.RebootRequired = hb.DiskUsedPct, hb.RebootRequired
 	agent.FailedSSHSources, agent.SuspiciousProcesses = hb.FailedSSHSources, hb.SuspiciousProcesses
-	agent.FirewallRules, agent.SecurityChecks, agent.FailedServices = hb.FirewallRules, hb.SecurityChecks, hb.FailedServices
+	agent.FirewallRules, agent.SecurityChecks, agent.FailedServices = s.overlayManagedFirewallRulesLocked(id, hb.FirewallRules), hb.SecurityChecks, hb.FailedServices
+	hb.FirewallRules = agent.FirewallRules
 	agent.WebRuntimes, agent.WebSecurityChecks, agent.WAF, agent.WAFEvents = hb.WebRuntimes, hb.WebSecurityChecks, hb.WAF, hb.WAFEvents
 	agent.WebSites = hb.WebSites
 	s.updateThreatsLocked(id, &agent, hb)
@@ -181,6 +190,47 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	return s.persistLocked()
 }
 
+func (s *Store) overlayManagedFirewallRulesLocked(agentID string, reported []model.FirewallRule) []model.FirewallRule {
+	values := append([]model.FirewallRule(nil), reported...)
+	latest := map[string]model.Action{}
+	for _, action := range s.data.Actions {
+		if action.AgentID != agentID || action.Status != "completed" || action.FinishedAt == nil {
+			continue
+		}
+		if action.Type != "block_ip" && action.Type != "unblock_ip" && action.Type != "block_port" && action.Type != "unblock_port" {
+			continue
+		}
+		key := strings.TrimPrefix(strings.TrimPrefix(action.Type, "block_"), "unblock_") + ":" + action.Target
+		if current, ok := latest[key]; !ok || current.FinishedAt.Before(*action.FinishedAt) || (current.FinishedAt.Equal(*action.FinishedAt) && strings.HasPrefix(action.Type, "unblock_")) {
+			latest[key] = action
+		}
+	}
+	now := time.Now().UTC()
+	for _, action := range latest {
+		kind := strings.TrimPrefix(strings.TrimPrefix(action.Type, "block_"), "unblock_")
+		filtered := values[:0]
+		for _, rule := range values {
+			if rule.Kind != kind || rule.Target != action.Target {
+				filtered = append(filtered, rule)
+			}
+		}
+		values = filtered
+		if !strings.HasPrefix(action.Type, "block_") {
+			continue
+		}
+		permanent := action.TTLSeconds == 0
+		if !permanent && action.FinishedAt.Add(time.Duration(action.TTLSeconds)*time.Second).Before(now) {
+			continue
+		}
+		expires := "refreshing"
+		if permanent {
+			expires = ""
+		}
+		values = append(values, model.FirewallRule{Kind: kind, Target: action.Target, ExpiresIn: expires, Permanent: permanent})
+	}
+	return values
+}
+
 func (s *Store) updateThreatsLocked(agentID string, agent *model.Agent, hb model.Heartbeat) {
 	actors := s.data.Threats[agentID]
 	if actors == nil {
@@ -198,6 +248,7 @@ func (s *Store) updateThreatsLocked(agentID string, agent *model.Agent, hb model
 		s.data.SSHThreatCounters[agentID] = counters
 	}
 	now := time.Now().UTC()
+	agent.AutoDefense = s.data.AutoDefensePolicies[agentID]
 	for _, source := range hb.FailedSSHSources {
 		previous := counters[source.IP]
 		delta := source.Attempts - previous
@@ -243,7 +294,15 @@ func (s *Store) updateThreatsLocked(agentID string, agent *model.Agent, hb model
 	for ip, actor := range actors {
 		rule, ok := blocked[ip]
 		actor.Blocked, actor.BlockExpiresIn, actor.Permanent = ok, rule.ExpiresIn, rule.Permanent
+		if !ok {
+			actor.AutoBlocked = false
+		}
 		actors[ip] = actor
+	}
+	if agent.AutoDefense.Enabled && agent.ApplyEnabled {
+		s.evaluateAutoDefenseLocked(agentID, actors, blocked, now)
+	}
+	for _, actor := range actors {
 		values = append(values, actor)
 	}
 	sort.Slice(values, func(i, j int) bool {
@@ -284,7 +343,15 @@ func mergeThreatActor(actors map[string]model.ThreatActor, signal model.ThreatSi
 		actor.LastSeen = when
 		actor.LastPath = signal.Path
 	}
+	if actor.WindowStartedAt.IsZero() || when.Sub(actor.WindowStartedAt) >= 10*time.Minute || when.Before(actor.WindowStartedAt) {
+		actor.WindowStartedAt, actor.RecentAttempts, actor.RecentByCategory = when, 0, map[string]int{}
+	}
 	actor.Attempts += count
+	actor.RecentAttempts += count
+	if actor.RecentByCategory == nil {
+		actor.RecentByCategory = map[string]int{}
+	}
+	actor.RecentByCategory[signal.Category] += count
 	actor.Score += threatWeight(signal.Category) * count
 	if actor.Score > 100 {
 		actor.Score = 100
@@ -293,6 +360,73 @@ func mergeThreatActor(actors map[string]model.ThreatActor, signal model.ThreatSi
 	actor.Categories = appendUnique(actor.Categories, signal.Category)
 	actor.Hosts = appendUnique(actor.Hosts, signal.Host)
 	actors[signal.IP] = actor
+}
+
+func (s *Store) evaluateAutoDefenseLocked(agentID string, actors map[string]model.ThreatActor, blocked map[string]model.FirewallRule, now time.Time) {
+	for ip, actor := range actors {
+		if _, ok := blocked[ip]; ok || s.operatorTrustedLocked(ip, now) || !autoDefenseTriggered(actor) || s.firewallActionPendingLocked(agentID, ip) {
+			continue
+		}
+		ttl := progressiveBanTTL(actor.BanCount)
+		action := model.Action{ID: "act_" + token(8), AgentID: agentID, Type: "block_ip", Target: ip, TTLSeconds: ttl, Automated: true, Status: "queued", CreatedAt: now}
+		s.data.Actions[action.ID] = action
+		actor.RecentAttempts, actor.RecentByCategory, actor.WindowStartedAt = 0, map[string]int{}, now
+		actors[ip] = actor
+		s.addEventLocked(model.Event{AgentID: agentID, Severity: "warning", Type: "threat.auto_block_queued", Message: "Automatic IP block queued", Metadata: map[string]any{"target": ip, "ttlSeconds": ttl, "banCount": actor.BanCount, "categories": actor.Categories}})
+	}
+}
+
+func (s *Store) operatorTrustedLocked(ip string, now time.Time) bool {
+	seen, ok := s.data.TrustedOperatorIPs[ip]
+	return ok && now.Sub(seen) < 30*24*time.Hour
+}
+
+func (s *Store) firewallActionPendingLocked(agentID, ip string) bool {
+	for _, action := range s.data.Actions {
+		if action.AgentID == agentID && action.Target == ip && action.Type == "block_ip" && (action.Status == "queued" || action.Status == "running") {
+			return true
+		}
+	}
+	return false
+}
+
+func autoDefenseTriggered(actor model.ThreatActor) bool {
+	for category, attempts := range actor.RecentByCategory {
+		if attempts >= autoDefenseThreshold(category) {
+			return true
+		}
+	}
+	return false
+}
+
+func autoDefenseThreshold(category string) int {
+	switch category {
+	case "webshell_probe":
+		return 1
+	case "sensitive_file_probe":
+		return 3
+	case "waf_exploit", "wordpress_user_enum":
+		return 5
+	case "wordpress_login":
+		return 10
+	case "wordpress_xmlrpc":
+		return 15
+	case "ssh_bruteforce", "waf_scan":
+		return 20
+	default:
+		return 20
+	}
+}
+
+func progressiveBanTTL(previousBans int) int {
+	values := []int{900, 3600, 21600, 86400, 604800, 2592000}
+	if previousBans < 0 {
+		previousBans = 0
+	}
+	if previousBans >= len(values) {
+		return values[len(values)-1]
+	}
+	return values[previousBans]
 }
 
 func appendUnique(values []string, value string) []string {
@@ -366,6 +500,20 @@ func (s *Store) Agents() []model.Agent {
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].Name < values[j].Name })
 	return values
+}
+
+func (s *Store) SetAutoDefense(agentID string, policy model.AutoDefensePolicy) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	agent, ok := s.data.Agents[agentID]
+	if !ok {
+		return os.ErrNotExist
+	}
+	s.data.AutoDefensePolicies[agentID] = policy
+	agent.AutoDefense = policy
+	s.data.Agents[agentID] = agent
+	s.addEventLocked(model.Event{AgentID: agentID, Severity: "info", Type: "threat.auto_defense_configured", Message: "Automatic threat blocking updated", Metadata: map[string]any{"enabled": policy.Enabled}})
+	return s.persistLocked()
 }
 
 func (s *Store) Overview() model.Overview {
@@ -498,7 +646,8 @@ func (s *Store) applyCompletedFirewallActionLocked(action model.Action) {
 			filtered = append(filtered, rule)
 		}
 	}
-	if strings.HasPrefix(action.Type, "block_") {
+	blocked := strings.HasPrefix(action.Type, "block_")
+	if blocked {
 		expires := "refreshing"
 		if action.TTLSeconds == 0 {
 			expires = ""
@@ -510,11 +659,20 @@ func (s *Store) applyCompletedFirewallActionLocked(action model.Action) {
 		if agent.ThreatActors[index].IP != action.Target {
 			continue
 		}
-		agent.ThreatActors[index].Blocked = strings.HasPrefix(action.Type, "block_")
-		agent.ThreatActors[index].Permanent = action.TTLSeconds == 0 && strings.HasPrefix(action.Type, "block_")
-		agent.ThreatActors[index].BlockExpiresIn = ""
-		if agent.ThreatActors[index].Blocked && !agent.ThreatActors[index].Permanent {
-			agent.ThreatActors[index].BlockExpiresIn = "refreshing"
+		actor := &agent.ThreatActors[index]
+		actor.Blocked, actor.Permanent, actor.AutoBlocked = blocked, action.TTLSeconds == 0 && blocked, action.Automated && blocked
+		actor.BlockExpiresIn = ""
+		if blocked {
+			actor.BanCount++
+			actor.Blacklisted = actor.BanCount >= 3
+			now := time.Now().UTC()
+			actor.LastBanAt = &now
+			if !actor.Permanent {
+				actor.BlockExpiresIn = "refreshing"
+			}
+		}
+		if actorMap := s.data.Threats[action.AgentID]; actorMap != nil {
+			actorMap[action.Target] = *actor
 		}
 	}
 	s.data.Agents[action.AgentID] = agent
@@ -548,6 +706,11 @@ func (s *Store) addEventLocked(event model.Event) {
 func (s *Store) RecordEvent(event model.Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if event.Type == "auth.login_succeeded" {
+		if ip, ok := event.Metadata["ip"].(string); ok && strings.TrimSpace(ip) != "" {
+			s.data.TrustedOperatorIPs[strings.TrimSpace(ip)] = time.Now().UTC()
+		}
+	}
 	s.addEventLocked(event)
 	return s.persistLocked()
 }

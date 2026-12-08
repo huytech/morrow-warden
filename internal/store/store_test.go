@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -170,5 +171,58 @@ func TestCompletedFirewallActionUpdatesAgentImmediately(t *testing.T) {
 	got := s.Agents()[0]
 	if len(got.FirewallRules) != 1 || !got.FirewallRules[0].Permanent || !got.ThreatActors[0].Blocked {
 		t.Fatalf("block was not reflected immediately: %#v", got)
+	}
+}
+
+func TestAutoDefenseEscalatesAndBlacklistsRepeatOffender(t *testing.T) {
+	s, _ := New("")
+	agent, _, _ := s.Enroll("Server", "host")
+	if err := s.SetAutoDefense(agent.ID, model.AutoDefensePolicy{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	for cycle, expectedTTL := range []int{900, 3600, 21600} {
+		signal := model.ThreatSignal{ID: fmt.Sprintf("login-%d", cycle), Time: time.Now().UTC(), IP: "198.51.100.77", Source: "nginx", Category: "wordpress_login", Count: 10}
+		if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", ApplyEnabled: true, ThreatSignals: []model.ThreatSignal{signal}}); err != nil {
+			t.Fatal(err)
+		}
+		action := s.NextAction(agent.ID)
+		if action == nil || !action.Automated || action.TTLSeconds != expectedTTL {
+			t.Fatalf("cycle %d action: %#v", cycle, action)
+		}
+		if err := s.CompleteAction(agent.ID, action.ID, model.ActionResult{Status: "completed"}); err != nil {
+			t.Fatal(err)
+		}
+		if cycle < 2 {
+			unblock, err := s.AddAction(agent.ID, model.ActionRequest{Type: "unblock_ip", Target: signal.IP, TTLSeconds: 60})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.CompleteAction(agent.ID, unblock.ID, model.ActionResult{Status: "completed"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	actors := s.Agents()[0].ThreatActors
+	if len(actors) != 1 || actors[0].BanCount != 3 || !actors[0].Blacklisted {
+		t.Fatalf("repeat offender was not blacklisted: %#v", actors)
+	}
+}
+
+func TestAutoDefenseProtectsRecentOperatorIP(t *testing.T) {
+	s, _ := New("")
+	agent, _, _ := s.Enroll("Server", "host")
+	if err := s.SetAutoDefense(agent.ID, model.AutoDefensePolicy{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordEvent(model.Event{Type: "auth.login_succeeded", Metadata: map[string]any{"ip": "198.51.100.88"}}); err != nil {
+		t.Fatal(err)
+	}
+	signal := model.ThreatSignal{ID: "operator-noise", Time: time.Now().UTC(), IP: "198.51.100.88", Source: "nginx", Category: "wordpress_login", Count: 50}
+	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", ApplyEnabled: true, ThreatSignals: []model.ThreatSignal{signal}}); err != nil {
+		t.Fatal(err)
+	}
+	if action := s.NextAction(agent.ID); action != nil {
+		t.Fatalf("trusted operator was auto-blocked: %#v", action)
 	}
 }

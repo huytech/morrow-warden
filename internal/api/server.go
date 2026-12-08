@@ -68,6 +68,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/install-command", s.admin(s.installCommand))
 	s.mux.HandleFunc("POST /api/v1/auth-events", s.admin(s.authEvent))
 	s.mux.HandleFunc("POST /api/v1/agents/{id}/actions", s.admin(s.addAction))
+	s.mux.HandleFunc("POST /api/v1/agents/{id}/auto-defense", s.admin(s.configureAutoDefense))
 }
 
 func secureEqual(a, b string) bool {
@@ -295,6 +296,19 @@ func validateAction(req model.ActionRequest, protectedPorts ...int) error {
 		return errors.New("unsupported action type")
 	}
 	return nil
+}
+
+func (s *Server) configureAutoDefense(w http.ResponseWriter, r *http.Request) {
+	var policy model.AutoDefensePolicy
+	if err := decode(r, &policy); err != nil {
+		writeError(w, 400, "invalid auto defense policy")
+		return
+	}
+	if err := s.store.SetAutoDefense(r.PathValue("id"), policy); err != nil {
+		writeError(w, 404, "agent not found")
+		return
+	}
+	writeJSON(w, 200, policy)
 }
 
 func (s *Server) addAction(w http.ResponseWriter, r *http.Request) {

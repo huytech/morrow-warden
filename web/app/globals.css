@@ -596,3 +596,16 @@ td:last-child svg { width: 15px; }
 .threat-block-control { display: flex; align-items: center; gap: 6px; }
 .threat-block-control select { width: 92px; height: 31px; padding: 0 25px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: white; color: #43534e; font-size: 10px; }
 @media (max-width: 760px) { .threat-heading { align-items: stretch; flex-direction: column; } .threat-heading .search { width: 100%; } }
+.auto-defense-banner { display: flex; align-items: center; gap: 14px; padding: 15px 17px; border: 1px solid var(--line); border-radius: 10px; background: white; }
+.auto-defense-banner > svg { width: 20px; color: var(--muted); }
+.auto-defense-banner.enabled { border-color: #acd8cc; background: #f0faf7; }
+.auto-defense-banner.enabled > svg { color: var(--teal); }
+.auto-defense-banner > div { flex: 1; }
+.auto-defense-banner b { font-size: 12px; }
+.auto-defense-banner p { margin: 4px 0 0; color: var(--muted); font-size: 10px; line-height: 1.45; }
+.auto-defense-banner button { min-height: 34px; padding: 0 13px; border-radius: 7px; cursor: pointer; font-size: 10px; font-weight: 700; }
+.threat-tools { display: flex; align-items: center; gap: 9px; }
+.threat-tools .search { width: 280px; }
+.ban-count { display: inline-grid; min-width: 30px; height: 27px; place-items: center; border-radius: 7px; background: #f0f5f3; color: #52645e; font-size: 10px; font-weight: 750; }
+.ban-count.blacklisted { background: var(--red-soft); color: var(--red); }
+@media (max-width: 760px) { .auto-defense-banner { align-items: stretch; flex-direction: column; } .threat-tools { align-items: stretch; flex-direction: column; } .threat-tools .search { width: 100%; } }

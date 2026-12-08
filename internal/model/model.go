@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.7.1"
+const Version = "0.8.0"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -41,18 +41,29 @@ type ThreatSignal struct {
 }
 
 type ThreatActor struct {
-	IP             string    `json:"ip"`
-	Attempts       int       `json:"attempts"`
-	Score          int       `json:"score"`
-	Sources        []string  `json:"sources"`
-	Categories     []string  `json:"categories"`
-	Hosts          []string  `json:"hosts,omitempty"`
-	FirstSeen      time.Time `json:"firstSeen"`
-	LastSeen       time.Time `json:"lastSeen"`
-	LastPath       string    `json:"lastPath,omitempty"`
-	Blocked        bool      `json:"blocked"`
-	BlockExpiresIn string    `json:"blockExpiresIn,omitempty"`
-	Permanent      bool      `json:"permanent,omitempty"`
+	IP               string         `json:"ip"`
+	Attempts         int            `json:"attempts"`
+	RecentAttempts   int            `json:"recentAttempts"`
+	RecentByCategory map[string]int `json:"recentByCategory,omitempty"`
+	Score            int            `json:"score"`
+	Sources          []string       `json:"sources"`
+	Categories       []string       `json:"categories"`
+	Hosts            []string       `json:"hosts,omitempty"`
+	FirstSeen        time.Time      `json:"firstSeen"`
+	LastSeen         time.Time      `json:"lastSeen"`
+	WindowStartedAt  time.Time      `json:"windowStartedAt,omitempty"`
+	LastPath         string         `json:"lastPath,omitempty"`
+	Blocked          bool           `json:"blocked"`
+	BlockExpiresIn   string         `json:"blockExpiresIn,omitempty"`
+	Permanent        bool           `json:"permanent,omitempty"`
+	BanCount         int            `json:"banCount"`
+	AutoBlocked      bool           `json:"autoBlocked,omitempty"`
+	Blacklisted      bool           `json:"blacklisted,omitempty"`
+	LastBanAt        *time.Time     `json:"lastBanAt,omitempty"`
+}
+
+type AutoDefensePolicy struct {
+	Enabled bool `json:"enabled"`
 }
 
 type SecurityCheck struct {
@@ -189,6 +200,7 @@ type Agent struct {
 	WAF                 *WAFStatus          `json:"waf,omitempty"`
 	WAFEvents           []WAFEvent          `json:"wafEvents"`
 	ThreatActors        []ThreatActor       `json:"threatActors"`
+	AutoDefense         AutoDefensePolicy   `json:"autoDefense"`
 	WebSites            []WebSitePolicy     `json:"webSites"`
 	OpenPorts           []Port              `json:"openPorts"`
 	LastSeen            time.Time           `json:"lastSeen"`
@@ -233,6 +245,7 @@ type Action struct {
 	Type       string     `json:"type"`
 	Target     string     `json:"target"`
 	TTLSeconds int        `json:"ttlSeconds"`
+	Automated  bool       `json:"automated,omitempty"`
 	Status     string     `json:"status"`
 	Message    string     `json:"message,omitempty"`
 	CreatedAt  time.Time  `json:"createdAt"`

@@ -199,3 +199,16 @@ func TestNginxSiteActionValidation(t *testing.T) {
 		t.Fatal("invalid cache policy accepted")
 	}
 }
+
+func TestConfigureAutoDefense(t *testing.T) {
+	data, _ := store.New("")
+	agent, _, _ := data.Enroll("Server", "host")
+	server, _ := New(Config{AdminToken: "admin-token-123456", EnrollmentToken: "enroll-token-123456"}, data, nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+agent.ID+"/auto-defense", bytes.NewBufferString(`{"enabled":true}`))
+	req.Header.Set("X-Admin-Token", "admin-token-123456")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !data.Agents()[0].AutoDefense.Enabled {
+		t.Fatalf("auto defense: %d %s", rec.Code, rec.Body.String())
+	}
+}

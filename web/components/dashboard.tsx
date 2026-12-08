@@ -12,7 +12,8 @@ type Port = { protocol: string; address: string; port: number; process?: string 
 type SSHSource = { ip: string; attempts: number };
 type SuspiciousProcess = { pid: number; executable: string; reason: string };
 type FirewallRule = { kind: "ip" | "port"; target: string; expiresIn?: string; permanent?: boolean };
-type ThreatActor = { ip: string; attempts: number; score: number; sources: string[]; categories: string[]; hosts?: string[]; firstSeen: string; lastSeen: string; lastPath?: string; blocked: boolean; blockExpiresIn?: string; permanent?: boolean };
+type ThreatActor = { ip: string; attempts: number; recentAttempts: number; score: number; sources: string[]; categories: string[]; hosts?: string[]; firstSeen: string; lastSeen: string; lastPath?: string; blocked: boolean; blockExpiresIn?: string; permanent?: boolean; banCount: number; autoBlocked?: boolean; blacklisted?: boolean; lastBanAt?: string };
+type AutoDefensePolicy = { enabled: boolean };
 type SecurityCheck = { id: string; title: string; status: "pass" | "warn" | "fail"; detail: string };
 type ServiceStatus = { name: string; state: string; description?: string };
 type WebRuntime = { kind: string; version: string; status: "pass" | "warn" | "fail"; detail: string; service?: string; path?: string };
@@ -27,7 +28,7 @@ type Agent = {
   failedSsh24h: number; suspiciousCount: number; rebootRequired: boolean;
   failedSshSources?: SSHSource[]; suspiciousProcesses?: SuspiciousProcess[];
   firewallRules?: FirewallRule[]; securityChecks?: SecurityCheck[];
-  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; waf?: WAFStatus; wafEvents?: WAFEvent[]; threatActors?: ThreatActor[]; webSites?: WebSitePolicy[]; openPorts: Port[]; lastSeen: string;
+  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; waf?: WAFStatus; wafEvents?: WAFEvent[]; threatActors?: ThreatActor[]; autoDefense?: AutoDefensePolicy; webSites?: WebSitePolicy[]; openPorts: Port[]; lastSeen: string;
   firstSeen: string; status: string;
 };
 type Overview = { totalAgents: number; onlineAgents: number; openPorts: number; failedSsh24h: number; suspiciousSignals: number; averageMemory: number };
@@ -62,6 +63,10 @@ function duration(seconds: number) {
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
   return days ? `${days}d ${hours}h` : `${hours}h`;
+}
+
+function formatExpiry(value: string) {
+  return value.replace(/\d+(?:\.\d+)?ms$/, "").replace(/(\d+h)(?=\d)/g, "$1 ").replace(/(\d+m)(?=\d)/g, "$1 ").trim();
 }
 
 function severityIcon(severity: string) {
@@ -136,6 +141,17 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
     finally { setBusy(false); }
   }
 
+  async function configureAutoDefense(agent: Agent, enabled: boolean) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api<AutoDefensePolicy>(`agents/${agent.id}/auto-defense`, { method: "POST", body: JSON.stringify({ enabled }) });
+      setNotice(enabled ? "Auto Defense enabled" : "Auto Defense disabled");
+      await refresh();
+    } catch (reason) { setNotice(reason instanceof Error ? reason.message : "Could not update Auto Defense"); }
+    finally { setBusy(false); }
+  }
+
   function openAction(agent: Agent) {
     setActionAgent(agent); setActionOpen(true);
   }
@@ -201,7 +217,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
         {error ? <div className="error-banner"><CircleAlert /><div><b>Control plane unavailable</b><p>{error}</p></div><button onClick={() => void refresh()}>Retry</button></div> : null}
         {view === "overview" ? <OverviewPage overview={overview} agents={agents} events={events} standalone={standalone} onView={navigate} onSelect={setSelected} /> : null}
         {view === "agents" ? <AgentsPage agents={visibleAgents} query={query} setQuery={setQuery} onSelect={setSelected} /> : null}
-        {view === "threats" ? <ThreatsPage agent={primary} actions={actions} busy={busy} onBlock={(ip, ttlSeconds) => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds })} /> : null}
+        {view === "threats" ? <ThreatsPage agent={primary} actions={actions} busy={busy} onBlock={(ip, ttlSeconds) => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds })} onAutoDefense={enabled => primary && void configureAutoDefense(primary, enabled)} /> : null}
         {view === "firewall" ? <FirewallPage agent={primary} busy={busy} onNewRule={() => primary && openAction(primary)} onUnblock={rule => primary && void queueAction(primary, { type: `unblock_${rule.kind}`, target: rule.target, ttlSeconds: 60 })} /> : null}
         {view === "waf" ? <WAFPage agent={primary} busy={busy} pendingPolicy={actions.some(action => action.type === "configure_waf")} pendingCheck={actions.some(action => action.type === "check_crs_update")} pendingUpgrade={actions.some(action => action.type === "upgrade_crs")} onConfigure={config => primary && void queueAction(primary, { type: "configure_waf", target: JSON.stringify(config), ttlSeconds: 60 })} onMaintenance={type => primary && void queueAction(primary, { type, target: "", ttlSeconds: 60 })} /> : null}
         {view === "sites" ? <WebSitesPage agent={primary} busy={busy} actions={actions} onConfigure={policy => primary && void queueAction(primary, { type: "configure_nginx_site", target: JSON.stringify(policy), ttlSeconds: 60 })} onClear={host => primary && void queueAction(primary, { type: "clear_nginx_site_cache", target: host, ttlSeconds: 60 })} /> : null}
@@ -293,30 +309,33 @@ function AgentsPage({ agents, query, setQuery, onSelect }: { agents: Agent[]; qu
   return <section className="panel full-panel"><div className="panel-heading agents-heading"><div><p>Inventory</p><h2>Managed servers</h2></div><label className="search"><Search /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search servers" /></label></div><AgentTable agents={agents} onSelect={onSelect} /></section>;
 }
 
-function ThreatsPage({ agent, actions, busy, onBlock }: { agent?: Agent; actions: ActionItem[]; busy: boolean; onBlock: (ip: string, ttlSeconds: number) => void }) {
+function ThreatsPage({ agent, actions, busy, onBlock, onAutoDefense }: { agent?: Agent; actions: ActionItem[]; busy: boolean; onBlock: (ip: string, ttlSeconds: number) => void; onAutoDefense: (enabled: boolean) => void }) {
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<"all" | "blacklist">("all");
   if (!agent) return <section className="panel full-panel"><Empty title="No server data" text="Wait for the local agent to enroll and report security telemetry." /></section>;
-  const fallbackActors: ThreatActor[] = (agent.failedSshSources || []).map(source => ({ ip: source.ip, attempts: source.attempts, score: Math.min(100, source.attempts * 2), sources: ["ssh"], categories: ["ssh_bruteforce"], firstSeen: agent.lastSeen, lastSeen: agent.lastSeen, blocked: false }));
+  const fallbackActors: ThreatActor[] = (agent.failedSshSources || []).map(source => ({ ip: source.ip, attempts: source.attempts, recentAttempts: source.attempts, score: Math.min(100, source.attempts * 2), sources: ["ssh"], categories: ["ssh_bruteforce"], firstSeen: agent.lastSeen, lastSeen: agent.lastSeen, blocked: false, banCount: 0 }));
   const actors = agent.threatActors?.length ? agent.threatActors : fallbackActors;
   const processes = agent.suspiciousProcesses || [];
   const rules = new Map((agent.firewallRules || []).filter(rule => rule.kind === "ip").map(rule => [rule.target, rule]));
   const pendingIPs = new Set(actions.filter(action => action.agentId === agent.id && action.type === "block_ip" && (action.status === "queued" || action.status === "running")).map(action => action.target));
   const needle = query.trim().toLowerCase();
-  const filtered = actors.filter(actor => !needle || `${actor.ip} ${actor.sources.join(" ")} ${actor.categories.join(" ")} ${(actor.hosts || []).join(" ")} ${actor.lastPath || ""}`.toLowerCase().includes(needle));
+  const filtered = actors.filter(actor => (mode === "all" || actor.blacklisted) && (!needle || `${actor.ip} ${actor.sources.join(" ")} ${actor.categories.join(" ")} ${(actor.hosts || []).join(" ")} ${actor.lastPath || ""}`.toLowerCase().includes(needle)));
+  const blacklistCount = actors.filter(actor => actor.blacklisted).length;
   const pageSize = 12;
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const current = Math.min(page, pages);
   const visible = filtered.slice((current - 1) * pageSize, current * pageSize);
   return <div className="page-stack">
+    <section className={`auto-defense-banner ${agent.autoDefense?.enabled ? "enabled" : "disabled"}`}><ShieldCheck /><div><b>Auto Defense {agent.autoDefense?.enabled ? "is active" : "is off"}</b><p>Repeated attacks are blocked for 15 minutes, then 1 hour, 6 hours, 24 hours, 7 days and 30 days. Three bans place an IP on the blacklist.</p></div><button className={agent.autoDefense?.enabled ? "secondary" : "primary"} disabled={busy} onClick={() => onAutoDefense(!agent.autoDefense?.enabled)}>{agent.autoDefense?.enabled ? "Disable" : "Enable Auto Defense"}</button></section>
     <section className="panel threat-main">
-      <div className="panel-heading threat-heading"><div><p>SSH, WAF and web application signals</p><h2>Observed hostile IPs</h2></div><label className="search"><Search /><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="IP, website or attack type" /></label></div>
-      {filtered.length ? <><div className="table-wrap threat-table"><table><thead><tr><th>Source IP</th><th>Observed activity</th><th>Attempts</th><th>Last seen</th><th>Risk</th><th>Response</th></tr></thead><tbody>{visible.map(actor => {
+      <div className="panel-heading threat-heading"><div><p>SSH, WAF and web application signals</p><h2>Observed hostile IPs</h2></div><div className="threat-tools"><div className="log-filter"><button className={mode === "all" ? "active" : ""} onClick={() => { setMode("all"); setPage(1); }}>All</button><button className={mode === "blacklist" ? "active" : ""} onClick={() => { setMode("blacklist"); setPage(1); }}>Blacklist {blacklistCount}</button></div><label className="search"><Search /><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="IP, website or attack type" /></label></div></div>
+      {filtered.length ? <><div className="table-wrap threat-table"><table><thead><tr><th>Source IP</th><th>Observed activity</th><th>Attempts</th><th>Bans</th><th>Last seen</th><th>Risk</th><th>Response</th></tr></thead><tbody>{visible.map(actor => {
         const rule = rules.get(actor.ip);
         const blocked = actor.blocked || Boolean(rule);
         const pending = pendingIPs.has(actor.ip);
-        return <tr key={actor.ip}><td><b className="mono-value">{actor.ip}</b><small>{actor.sources.join(" / ")}</small></td><td><div className="threat-tags">{actor.categories.slice(0, 3).map(category => <span key={category}>{threatLabel(category)}</span>)}</div><small title={actor.lastPath || ""}>{(actor.hosts || []).slice(0, 2).join(" / ") || actor.lastPath || "Server authentication"}</small></td><td>{actor.attempts.toLocaleString()}</td><td>{ago(actor.lastSeen)}</td><td><span className={`risk-score ${actor.score >= 70 ? "critical" : actor.score >= 30 ? "high" : "medium"}`}>{actor.score}</span></td><td>{blocked ? <button className="table-action blocked-action" disabled><ShieldCheck />{actor.permanent || rule?.permanent ? "Permanent" : actor.blockExpiresIn || rule?.expiresIn || "Blocked"}</button> : pending ? <button className="table-action pending-action" disabled><Clock3 />Pending</button> : <ThreatBlockControl busy={busy} onBlock={ttl => onBlock(actor.ip, ttl)} />}</td></tr>;
-      })}</tbody></table></div><Pagination page={current} pages={pages} onPage={setPage} /></> : <Empty title="No matching threat sources" text="Morrow has not observed matching SSH, WAF or WordPress attack signals." />}
+        return <tr key={actor.ip}><td><b className="mono-value">{actor.ip}</b><small>{actor.sources.join(" / ")}{actor.blacklisted ? " / Blacklist" : ""}</small></td><td><div className="threat-tags">{actor.categories.slice(0, 3).map(category => <span key={category}>{threatLabel(category)}</span>)}</div><small title={actor.lastPath || ""}>{(actor.hosts || []).slice(0, 2).join(" / ") || actor.lastPath || "Server authentication"}</small></td><td>{actor.attempts.toLocaleString()}<small>{actor.recentAttempts || 0} recent</small></td><td><span className={actor.blacklisted ? "ban-count blacklisted" : "ban-count"}>{actor.banCount || 0}</span></td><td>{ago(actor.lastSeen)}</td><td><span className={`risk-score ${actor.score >= 70 ? "critical" : actor.score >= 30 ? "high" : "medium"}`}>{actor.score}</span></td><td>{blocked ? <button className="table-action blocked-action" disabled><ShieldCheck />{actor.autoBlocked ? "Auto / " : ""}{actor.permanent || rule?.permanent ? "Permanent" : formatExpiry(actor.blockExpiresIn || rule?.expiresIn || "Blocked")}</button> : pending ? <button className="table-action pending-action" disabled><Clock3 />Pending</button> : <ThreatBlockControl busy={busy} onBlock={ttl => onBlock(actor.ip, ttl)} />}</td></tr>;
+      })}</tbody></table></div><Pagination page={current} pages={pages} onPage={setPage} /></> : <Empty title={mode === "blacklist" ? "Blacklist is empty" : "No matching threat sources"} text={mode === "blacklist" ? "IPs appear here after three successful bans." : "Morrow has not observed matching SSH, WAF or WordPress attack signals."} />}
     </section>
     <section className="panel">
       <div className="panel-heading"><div><p>Runtime inspection</p><h2>Suspicious processes</h2></div><span>{processes.length}</span></div>
@@ -342,7 +361,7 @@ function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; bu
     <section className={`mode-banner standalone-mode ${agent.applyEnabled ? "apply" : "observe"}`}><Shield /><div><b>{agent.applyEnabled ? "Apply mode is enabled" : "Observe-only mode"}</b><p>{agent.applyEnabled ? "Managed nftables rules can be created and removed from this dashboard." : "Actions are validated and audited but do not modify nftables until apply mode is enabled."}</p></div><button className="primary" onClick={onNewRule}><Plus />New rule</button></section>
     <section className="panel full-panel compact-panel">
       <div className="panel-heading"><div><p>Managed nftables table</p><h2>Active managed rules</h2></div><span>{rules.length} active</span></div>
-      {rules.length ? <div className="table-wrap"><table><thead><tr><th>Resource</th><th>Target</th><th>Expires</th><th>Action</th></tr></thead><tbody>{rules.map(rule => <tr key={`${rule.kind}-${rule.target}`}><td><span className="backend">{rule.kind === "ip" ? "IPv4" : "TCP port"}</span></td><td><b className="mono-value">{rule.target}</b></td><td>{rule.permanent ? "Permanent" : rule.expiresIn || "pending refresh"}</td><td><button className="table-action" disabled={busy} onClick={() => onUnblock(rule)}><ShieldCheck />Unblock</button></td></tr>)}</tbody></table></div> : <Empty title="No active managed rules" text="Temporary and permanent blocks created by Morrow Warden will appear here." />}
+      {rules.length ? <div className="table-wrap"><table><thead><tr><th>Resource</th><th>Target</th><th>Expires</th><th>Action</th></tr></thead><tbody>{rules.map(rule => <tr key={`${rule.kind}-${rule.target}`}><td><span className="backend">{rule.kind === "ip" ? "IPv4" : "TCP port"}</span></td><td><b className="mono-value">{rule.target}</b></td><td>{rule.permanent ? "Permanent" : formatExpiry(rule.expiresIn || "pending refresh")}</td><td><button className="table-action" disabled={busy} onClick={() => onUnblock(rule)}><ShieldCheck />Unblock</button></td></tr>)}</tbody></table></div> : <Empty title="No active managed rules" text="Temporary and permanent blocks created by Morrow Warden will appear here." />}
     </section>
     <div className="safety-note wide-note"><ShieldCheck /><p><b>Management lockout protection.</b> SSH port 22 and the configured dashboard port are rejected by both the control plane and the agent. IP blocks may be temporary or permanent; current operator and management ports remain protected.</p></div>
   </div>;
