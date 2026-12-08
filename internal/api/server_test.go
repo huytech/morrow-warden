@@ -166,3 +166,14 @@ func TestWAFActionValidation(t *testing.T) {
 		t.Fatal("invalid WAF configuration was accepted")
 	}
 }
+
+func TestCRSMaintenanceActionValidation(t *testing.T) {
+	for _, actionType := range []string{"check_crs_update", "upgrade_crs"} {
+		if err := validateAction(model.ActionRequest{Type: actionType, TTLSeconds: 60}, 22); err != nil {
+			t.Fatalf("%s rejected: %v", actionType, err)
+		}
+		if err := validateAction(model.ActionRequest{Type: actionType, Target: "4.99.0", TTLSeconds: 60}, 22); err == nil {
+			t.Fatalf("%s accepted an operator-controlled target", actionType)
+		}
+	}
+}

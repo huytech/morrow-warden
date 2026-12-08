@@ -515,3 +515,20 @@ td:last-child svg { width: 15px; }
 
 .waf-log-freshness { display: flex; align-items: center; gap: 6px; margin-top: 7px; color: var(--muted); font-size: 9px; font-weight: 500; letter-spacing: 0; text-transform: none; }
 .waf-log-freshness i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+
+.php2shell-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.waf-capability-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 18px; }
+.waf-capability-row > span { display: inline-flex; align-items: center; gap: 7px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: #f8faf9; color: var(--muted); font-size: 10px; font-weight: 650; }
+.waf-capability-row > span.ready { border-color: #b8ddd4; background: #f0faf7; color: #176b5d; }
+.waf-capability-row > span.waiting { border-color: #ead8b2; background: #fffaf0; color: #8a6421; }
+.waf-capability-row svg { width: 14px; height: 14px; }
+.crs-update-layout { display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: 18px; }
+.crs-update-layout > div:first-child { min-width: 0; }
+.crs-update-layout b { font-size: 13px; }
+.crs-update-layout p { max-width: 680px; margin: 6px 0 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
+.crs-update-actions { display: flex; flex-shrink: 0; gap: 8px; }
+.crs-update-actions button { display: inline-flex; min-height: 38px; align-items: center; justify-content: center; gap: 7px; padding: 0 13px; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--ink); cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; }
+.crs-update-actions button.primary { border-color: var(--teal); background: var(--teal); color: white; }
+.crs-update-actions button:disabled { cursor: not-allowed; opacity: .48; }
+.crs-update-actions svg { width: 14px; height: 14px; }
+@media (max-width: 760px) { .php2shell-controls { grid-template-columns: 1fr; } .crs-update-layout { align-items: stretch; flex-direction: column; } .crs-update-actions { width: 100%; } .crs-update-actions button { flex: 1; } }

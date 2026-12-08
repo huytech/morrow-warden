@@ -17,7 +17,7 @@ type ServiceStatus = { name: string; state: string; description?: string };
 type WebRuntime = { kind: string; version: string; status: "pass" | "warn" | "fail"; detail: string; service?: string; path?: string };
 type WAFExclusion = { host: string; path?: string; ruleIds: number[]; target?: string };
 type WAFEvent = { id: string; time: string; blocked: boolean; host: string; uri: string; clientIp: string; ruleIds: number[]; messages: string[] };
-type WAFStatus = { installed: boolean; engine?: string; crs?: string; enabled: boolean; mode?: "detection" | "blocking"; scope?: "all" | "php" | "selected"; sites?: string[]; availableSites?: string[]; paranoiaLevel?: number; inboundThreshold?: number; outboundThreshold?: number; requestBodyLimitMb?: number; responseInspection?: boolean; auditLogging?: boolean; trustedIps?: string[]; excludedRuleIds?: number[]; exclusions?: WAFExclusion[]; updatedAt?: string };
+type WAFStatus = { installed: boolean; engine?: string; crs?: string; enabled: boolean; mode?: "detection" | "blocking"; scope?: "all" | "php" | "selected"; sites?: string[]; availableSites?: string[]; paranoiaLevel?: number; inboundThreshold?: number; outboundThreshold?: number; requestBodyLimitMb?: number; responseInspection?: boolean; auditLogging?: boolean; trustedIps?: string[]; excludedRuleIds?: number[]; exclusions?: WAFExclusion[]; blockKnownScanner?: boolean; blockUploadProgress?: boolean; detectPhpLeaks?: boolean; php2shellDirectRules?: boolean; crsLatest?: string; crsUpdateAvailable?: boolean; crsLastChecked?: string; crsUpdateError?: string; updatedAt?: string };
 type Agent = {
   id: string; name: string; hostname: string; os: string; kernel: string; arch: string;
   version: string; firewallBackend: string; applyEnabled: boolean; cpuCount: number;
@@ -128,7 +128,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
       const action = await api<ActionItem>(`agents/${agent.id}/actions`, { method: "POST", body: JSON.stringify(input) });
       setActions(current => [...current.filter(item => item.id !== action.id), action]);
       setActionOpen(false);
-      setNotice(input.type === "configure_waf" ? "WAF configuration queued" : agent.applyEnabled ? "Firewall action queued" : "Dry run queued; apply mode is disabled");
+      setNotice(input.type === "configure_waf" ? "WAF configuration queued" : input.type === "check_crs_update" ? "CRS update check queued" : input.type === "upgrade_crs" ? "CRS upgrade queued" : agent.applyEnabled ? "Firewall action queued" : "Dry run queued; apply mode is disabled");
       await refresh();
     } catch (reason) { setNotice(reason instanceof Error ? reason.message : "Could not queue action"); }
     finally { setBusy(false); }
@@ -199,7 +199,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
         {view === "agents" ? <AgentsPage agents={visibleAgents} query={query} setQuery={setQuery} onSelect={setSelected} /> : null}
         {view === "threats" ? <ThreatsPage agent={primary} actions={actions} busy={busy} onBlock={ip => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds: 3600 })} /> : null}
         {view === "firewall" ? <FirewallPage agent={primary} busy={busy} onNewRule={() => primary && openAction(primary)} onUnblock={rule => primary && void queueAction(primary, { type: `unblock_${rule.kind}`, target: rule.target, ttlSeconds: 60 })} /> : null}
-        {view === "waf" ? <WAFPage agent={primary} busy={busy} pending={actions.some(action => action.type === "configure_waf")} onConfigure={config => primary && void queueAction(primary, { type: "configure_waf", target: JSON.stringify(config), ttlSeconds: 60 })} /> : null}
+        {view === "waf" ? <WAFPage agent={primary} busy={busy} pendingPolicy={actions.some(action => action.type === "configure_waf")} pendingCheck={actions.some(action => action.type === "check_crs_update")} pendingUpgrade={actions.some(action => action.type === "upgrade_crs")} onConfigure={config => primary && void queueAction(primary, { type: "configure_waf", target: JSON.stringify(config), ttlSeconds: 60 })} onMaintenance={type => primary && void queueAction(primary, { type, target: "", ttlSeconds: 60 })} /> : null}
         {view === "web" ? <WebSecurityPage agent={primary} /> : null}
         {view === "system" ? <SystemPage agent={primary} /> : null}
         {view === "events" ? <EventsPage events={events} agents={agents} /> : null}
@@ -312,7 +312,7 @@ function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; bu
   </div>;
 }
 
-function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: boolean; pending: boolean; onConfigure: (config: Record<string, unknown>) => void }) {
+function WAFPage({ agent, busy, pendingPolicy, pendingCheck, pendingUpgrade, onConfigure, onMaintenance }: { agent?: Agent; busy: boolean; pendingPolicy: boolean; pendingCheck: boolean; pendingUpgrade: boolean; onConfigure: (config: Record<string, unknown>) => void; onMaintenance: (type: "check_crs_update" | "upgrade_crs") => void }) {
   const waf = agent?.waf;
   const [enabled, setEnabled] = useState(false);
   const [mode, setMode] = useState<"detection" | "blocking">("detection");
@@ -324,6 +324,9 @@ function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: b
   const [requestBodyLimitMb, setRequestBodyLimitMb] = useState(128);
   const [responseInspection, setResponseInspection] = useState(false);
   const [auditLogging, setAuditLogging] = useState(true);
+  const [blockKnownScanner, setBlockKnownScanner] = useState(true);
+  const [blockUploadProgress, setBlockUploadProgress] = useState(true);
+  const [detectPHPLeaks, setDetectPHPLeaks] = useState(true);
   const [trustedIPs, setTrustedIPs] = useState("");
   const [excludedIDs, setExcludedIDs] = useState("");
   const [exclusions, setExclusions] = useState<WAFExclusion[]>([]);
@@ -340,6 +343,7 @@ function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: b
     setEnabled(waf.enabled); setMode(waf.mode || "detection"); setScope(waf.scope || "all"); setSelectedSites(waf.sites || []);
     setParanoiaLevel(waf.paranoiaLevel || 1); setInboundThreshold(waf.inboundThreshold || 5); setOutboundThreshold(waf.outboundThreshold || 4);
     setRequestBodyLimitMb(waf.requestBodyLimitMb || 128); setResponseInspection(Boolean(waf.responseInspection)); setAuditLogging(waf.auditLogging !== false);
+    setBlockKnownScanner(waf.blockKnownScanner !== false); setBlockUploadProgress(waf.blockUploadProgress !== false); setDetectPHPLeaks(waf.detectPhpLeaks !== false);
     setTrustedIPs((waf.trustedIps || []).join(", ")); setExcludedIDs((waf.excludedRuleIds || []).join(", ")); setExclusions(waf.exclusions || []);
   }, [waf?.updatedAt, waf?.installed]);
   if (!agent) return <section className="panel full-panel"><Empty title="No WAF telemetry" text="Wait for the local agent to report ModSecurity status." /></section>;
@@ -360,7 +364,7 @@ function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: b
   }
   function apply() {
     const sites = scope === "all" ? [] : scope === "php" ? availableSites : selectedSites;
-    onConfigure({ enabled, mode, scope, sites, paranoiaLevel, inboundThreshold, outboundThreshold, requestBodyLimitMb, responseInspection, auditLogging, trustedIps: parseList(trustedIPs), excludedRuleIds: parseIDs(excludedIDs), exclusions });
+    onConfigure({ enabled, mode, scope, sites, paranoiaLevel, inboundThreshold, outboundThreshold, requestBodyLimitMb, responseInspection, auditLogging, trustedIps: parseList(trustedIPs), excludedRuleIds: parseIDs(excludedIDs), exclusions, blockKnownScanner, blockUploadProgress, detectPhpLeaks: detectPHPLeaks });
   }
   return <div className="page-stack">
     <section className="web-security-banner"><ShieldCheck /><div><b>OWASP Core Rule Set policy</b><p>Configure coverage, sensitivity and compatibility exclusions. Nginx validation and rollback run before every reload.</p></div><span className={`waf-state ${waf?.enabled ? "enabled" : "disabled"}`}>{waf?.installed ? (waf.enabled ? `${waf.mode} active` : "disabled") : "preparing"}</span></section>
@@ -378,10 +382,21 @@ function WAFPage({ agent, busy, pending, onConfigure }: { agent?: Agent; busy: b
       </div>
     </section>
     {scope === "selected" ? <section className="panel"><div className="panel-heading"><div><p>Site coverage</p><h2>Select protected websites</h2></div><label className="search"><Search /><input value={siteQuery} onChange={event => setSiteQuery(event.target.value)} placeholder="Search domains" /></label></div><div className="site-policy-grid">{visibleSites.map(host => <button key={host} className={selectedSites.includes(host) ? "selected" : ""} onClick={() => setSelectedSites(current => current.includes(host) ? current.filter(item => item !== host) : [...current, host])}><span>{selectedSites.includes(host) ? <CircleCheck /> : <span />}</span><b>{host}</b></button>)}</div></section> : null}
+    <section className="panel php2shell-panel"><div className="panel-heading"><div><p>PHP2Shell defense</p><h2>Exploit-specific controls</h2></div><span>Layered request and response rules</span></div>
+      <div className="waf-controls php2shell-controls">
+        <WAFChoice label="Known scanner signature / 913100" values={["Off", "On"]} active={blockKnownScanner ? "On" : "Off"} onChange={value => setBlockKnownScanner(value === "On")} />
+        <WAFChoice label="Upload progress field / Morrow" values={["Off", "On"]} active={blockUploadProgress ? "On" : "Off"} onChange={value => setBlockUploadProgress(value === "On")} />
+        <WAFChoice label="PHP response signals / 953100" values={["Off", "On"]} active={detectPHPLeaks ? "On" : "Off"} onChange={value => setDetectPHPLeaks(value === "On")} />
+      </div>
+      <div className="waf-capability-row"><span className={waf?.php2shellDirectRules ? "ready" : "waiting"}><ShieldCheck />{waf?.php2shellDirectRules ? "Direct PHP2Shell request rules available" : "Direct request rules are not included in this CRS release"}</span><span className={responseInspection ? "ready" : "waiting"}><Activity />Response rules {responseInspection ? "active" : "need response inspection"}</span></div>
+    </section>
+    <section className="panel crs-maintenance"><div className="panel-heading"><div><p>Rule engine maintenance</p><h2>OWASP CRS updates</h2></div><span>Installed {waf?.crs || "unknown"}</span></div>
+      <div className="crs-update-layout"><div><b>{waf?.crsUpdateAvailable ? `CRS ${waf.crsLatest} is available` : waf?.crsLastChecked ? "Rules are up to date" : "Update status has not been checked"}</b><p>{waf?.crsUpdateError || (waf?.crsLastChecked ? `Checked ${ago(waf.crsLastChecked)}. Upgrade validates Nginx and rolls back automatically on failure.` : "Checks use the official OWASP Core Rule Set repository. Only same-major stable releases can be installed automatically.")}</p></div><div className="crs-update-actions"><button disabled={busy || pendingCheck || pendingUpgrade} onClick={() => onMaintenance("check_crs_update")}><RefreshCw className={pendingCheck ? "spin" : ""} />{pendingCheck ? "Checking..." : "Check updates"}</button><button className="primary" disabled={busy || pendingCheck || pendingUpgrade || !waf?.crsUpdateAvailable} onClick={() => onMaintenance("upgrade_crs")}><ShieldCheck />{pendingUpgrade ? "Upgrading..." : `Upgrade${waf?.crsLatest ? ` to ${waf.crsLatest}` : " CRS"}`}</button></div></div>
+    </section>
     <section className="panel"><div className="panel-heading"><div><p>Compatibility</p><h2>Trusted sources and global exclusions</h2></div><span>Use only for verified false positives</span></div><div className="waf-text-grid"><label><span>Trusted IP or CIDR</span><input value={trustedIPs} onChange={event => setTrustedIPs(event.target.value)} placeholder="203.0.113.10, 10.0.0.0/8" /></label><label><span>Globally excluded rule IDs</span><input value={excludedIDs} onChange={event => setExcludedIDs(event.target.value)} placeholder="941100, 942100" /></label></div></section>
     <section className="panel"><div className="panel-heading"><div><p>Fine-grained tuning</p><h2>Website rule exclusions</h2></div><span>{exclusions.length} exclusions</span></div><div className="exclusion-editor"><input value={newHost} onChange={event => setNewHost(event.target.value)} placeholder="Domain or *" /><input value={newPath} onChange={event => setNewPath(event.target.value)} placeholder="Path prefix, e.g. /api/search" /><input value={newRules} onChange={event => setNewRules(event.target.value)} placeholder="Rule IDs" /><input value={newTarget} onChange={event => setNewTarget(event.target.value)} placeholder="Optional target, e.g. ARGS:q" /><button onClick={addExclusion}>Add exclusion</button></div>{exclusions.length ? <div className="exclusion-list">{exclusions.map((item,index) => <div key={`${item.host}-${item.path}-${index}`}><div><b>{item.host}{item.path || ""}</b><p>Rules {item.ruleIds.join(", ")}{item.target ? ` / target ${item.target}` : ""}</p></div><button onClick={() => setExclusions(current => current.filter((_,itemIndex) => itemIndex !== index))}><X />Remove</button></div>)}</div> : <Empty title="No fine-grained exclusions" text="Add an exclusion only after confirming a legitimate request is blocked by a specific CRS rule." />}</section>
     <section className="panel"><div className="panel-heading waf-log-heading"><div><p>OWASP CRS audit</p><h2>Detected and blocked requests</h2></div><div className="waf-log-tools"><label className="search"><Search /><input value={logQuery} onChange={event => { setLogQuery(event.target.value); setLogPage(1); }} placeholder="Domain, path, IP or rule" /></label><div className="log-filter">{(["all","blocked","detected"] as const).map(value => <button key={value} className={logMode === value ? "active" : ""} onClick={() => { setLogMode(value); setLogPage(1); }}>{value}</button>)}</div></div></div>{visibleLogs.length ? <><div className="table-wrap waf-log-table"><table><colgroup><col className="waf-col-time" /><col className="waf-col-request" /><col className="waf-col-source" /><col className="waf-col-rules" /><col className="waf-col-result" /></colgroup><thead><tr><th>Time</th><th>Website / request</th><th>Source</th><th>Rules</th><th>Result</th></tr></thead><tbody>{visibleLogs.map(event => { const message = event.messages[0] || "OWASP CRS rule matched"; const uri = event.uri || "/"; return <tr key={event.id}><td><span className="log-time">{new Date(event.time).toLocaleString()}</span></td><td><b title={event.host || "unknown host"}>{event.host || "unknown host"}</b><small title={uri}>{uri}</small><p title={message}>{message}</p></td><td><code title={event.clientIp || "unknown"}>{event.clientIp || "unknown"}</code></td><td><span className="rule-ids" title={event.ruleIds.join(", ")}>{event.ruleIds.length ? event.ruleIds.join(", ") : "score"}</span></td><td><span className={`waf-result ${event.blocked ? "blocked" : "detected"}`}>{event.blocked ? "Blocked" : "Detected"}</span></td></tr>; })}</tbody></table></div><Pagination page={currentLogPage} pages={logPages} onPage={setLogPage} /></> : <Empty title="No matching OWASP events" text="Detected and blocked requests will appear here after the agent reads the ModSecurity audit stream." />}</section>
-    <section className="waf-apply-bar"><div><b>{enabled ? `${mode} mode / ${scope} scope` : "WAF disabled"}</b><p>Changes are queued through the agent and applied by the root-scoped helper.</p></div><button className="primary" disabled={busy || pending || !waf?.installed} onClick={apply}>{busy || pending ? "Applying..." : "Apply WAF policy"}</button></section>
+    <section className="waf-apply-bar"><div><b>{enabled ? `${mode} mode / ${scope} scope` : "WAF disabled"}</b><p>Changes are queued through the agent and applied by the root-scoped helper.</p></div><button className="primary" disabled={busy || pendingPolicy || !waf?.installed} onClick={apply}>{busy || pendingPolicy ? "Applying..." : "Apply WAF policy"}</button></section>
   </div>;
 }
 

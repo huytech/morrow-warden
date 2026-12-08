@@ -245,6 +245,12 @@ func validateAction(req model.ActionRequest, protectedPorts ...int) error {
 		}
 		return waf.Validate(config)
 	}
+	if req.Type == "check_crs_update" || req.Type == "upgrade_crs" {
+		if strings.TrimSpace(req.Target) != "" {
+			return errors.New("CRS maintenance actions do not accept a target")
+		}
+		return nil
+	}
 	if req.TTLSeconds < 60 || req.TTLSeconds > 86400 {
 		return errors.New("TTL must be between 60 seconds and 24 hours")
 	}

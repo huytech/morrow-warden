@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.4.7"
+const Version = "0.5.0"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -43,40 +43,51 @@ type WAFExclusion struct {
 }
 
 type WAFConfig struct {
-	Enabled            bool           `json:"enabled"`
-	Mode               string         `json:"mode"`
-	Scope              string         `json:"scope"`
-	Sites              []string       `json:"sites,omitempty"`
-	ParanoiaLevel      int            `json:"paranoiaLevel"`
-	InboundThreshold   int            `json:"inboundThreshold"`
-	OutboundThreshold  int            `json:"outboundThreshold"`
-	RequestBodyLimitMB int            `json:"requestBodyLimitMb"`
-	ResponseInspection bool           `json:"responseInspection"`
-	AuditLogging       bool           `json:"auditLogging"`
-	TrustedIPs         []string       `json:"trustedIps,omitempty"`
-	ExcludedRuleIDs    []int          `json:"excludedRuleIds,omitempty"`
-	Exclusions         []WAFExclusion `json:"exclusions,omitempty"`
+	Enabled             bool           `json:"enabled"`
+	Mode                string         `json:"mode"`
+	Scope               string         `json:"scope"`
+	Sites               []string       `json:"sites,omitempty"`
+	ParanoiaLevel       int            `json:"paranoiaLevel"`
+	InboundThreshold    int            `json:"inboundThreshold"`
+	OutboundThreshold   int            `json:"outboundThreshold"`
+	RequestBodyLimitMB  int            `json:"requestBodyLimitMb"`
+	ResponseInspection  bool           `json:"responseInspection"`
+	AuditLogging        bool           `json:"auditLogging"`
+	TrustedIPs          []string       `json:"trustedIps,omitempty"`
+	ExcludedRuleIDs     []int          `json:"excludedRuleIds,omitempty"`
+	Exclusions          []WAFExclusion `json:"exclusions,omitempty"`
+	BlockKnownScanner   bool           `json:"blockKnownScanner"`
+	BlockUploadProgress bool           `json:"blockUploadProgress"`
+	DetectPHPLeaks      bool           `json:"detectPhpLeaks"`
 }
 
 type WAFStatus struct {
-	Installed          bool           `json:"installed"`
-	Engine             string         `json:"engine,omitempty"`
-	CRS                string         `json:"crs,omitempty"`
-	Enabled            bool           `json:"enabled"`
-	Mode               string         `json:"mode,omitempty"`
-	Scope              string         `json:"scope,omitempty"`
-	Sites              []string       `json:"sites,omitempty"`
-	AvailableSites     []string       `json:"availableSites,omitempty"`
-	ParanoiaLevel      int            `json:"paranoiaLevel,omitempty"`
-	InboundThreshold   int            `json:"inboundThreshold,omitempty"`
-	OutboundThreshold  int            `json:"outboundThreshold,omitempty"`
-	RequestBodyLimitMB int            `json:"requestBodyLimitMb,omitempty"`
-	ResponseInspection bool           `json:"responseInspection"`
-	AuditLogging       bool           `json:"auditLogging"`
-	TrustedIPs         []string       `json:"trustedIps,omitempty"`
-	ExcludedRuleIDs    []int          `json:"excludedRuleIds,omitempty"`
-	Exclusions         []WAFExclusion `json:"exclusions,omitempty"`
-	UpdatedAt          time.Time      `json:"updatedAt,omitempty"`
+	Installed            bool           `json:"installed"`
+	Engine               string         `json:"engine,omitempty"`
+	CRS                  string         `json:"crs,omitempty"`
+	Enabled              bool           `json:"enabled"`
+	Mode                 string         `json:"mode,omitempty"`
+	Scope                string         `json:"scope,omitempty"`
+	Sites                []string       `json:"sites,omitempty"`
+	AvailableSites       []string       `json:"availableSites,omitempty"`
+	ParanoiaLevel        int            `json:"paranoiaLevel,omitempty"`
+	InboundThreshold     int            `json:"inboundThreshold,omitempty"`
+	OutboundThreshold    int            `json:"outboundThreshold,omitempty"`
+	RequestBodyLimitMB   int            `json:"requestBodyLimitMb,omitempty"`
+	ResponseInspection   bool           `json:"responseInspection"`
+	AuditLogging         bool           `json:"auditLogging"`
+	TrustedIPs           []string       `json:"trustedIps,omitempty"`
+	ExcludedRuleIDs      []int          `json:"excludedRuleIds,omitempty"`
+	Exclusions           []WAFExclusion `json:"exclusions,omitempty"`
+	BlockKnownScanner    bool           `json:"blockKnownScanner"`
+	BlockUploadProgress  bool           `json:"blockUploadProgress"`
+	DetectPHPLeaks       bool           `json:"detectPhpLeaks"`
+	PHP2ShellDirectRules bool           `json:"php2shellDirectRules"`
+	CRSLatest            string         `json:"crsLatest,omitempty"`
+	CRSUpdateAvailable   bool           `json:"crsUpdateAvailable"`
+	CRSLastChecked       time.Time      `json:"crsLastChecked,omitempty"`
+	CRSUpdateError       string         `json:"crsUpdateError,omitempty"`
+	UpdatedAt            time.Time      `json:"updatedAt,omitempty"`
 }
 
 type WAFEvent struct {

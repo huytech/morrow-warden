@@ -27,3 +27,9 @@ func TestValidateExclusions(t *testing.T) {
 		t.Fatal("unsafe exclusion target accepted")
 	}
 }
+
+func TestCompareVersions(t *testing.T) {
+	if compareVersions("4.32.0", "4.31.0") <= 0 || compareVersions("4.31.0", "4.31.0") != 0 || compareVersions("4.30.9", "4.31.0") >= 0 {
+		t.Fatal("semantic CRS version comparison failed")
+	}
+}

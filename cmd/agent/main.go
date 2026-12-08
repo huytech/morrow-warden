@@ -70,6 +70,22 @@ func main() {
 			} else {
 				result.Message = message
 			}
+		} else if action.Type == "check_crs_update" {
+			if runtime.GOOS != "linux" {
+				result.Status, result.Message = "failed", "CRS update checks require Linux"
+			} else if message, checkErr := waf.CheckCRSUpdateViaHelper(); checkErr != nil {
+				result.Status, result.Message = "failed", checkErr.Error()
+			} else {
+				result.Message = message
+			}
+		} else if action.Type == "upgrade_crs" {
+			if runtime.GOOS != "linux" {
+				result.Status, result.Message = "failed", "CRS upgrades require Linux"
+			} else if message, upgradeErr := waf.UpgradeCRSViaHelper(); upgradeErr != nil {
+				result.Status, result.Message = "failed", upgradeErr.Error()
+			} else {
+				result.Message = message
+			}
 		} else if !config.ApplyEnabled {
 			result.Message = "observe-only mode: action validated but not applied"
 		} else if runtime.GOOS != "linux" {

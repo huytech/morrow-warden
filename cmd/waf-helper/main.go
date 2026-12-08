@@ -44,6 +44,29 @@ func main() {
 		logger.Info("WAF configuration applied", "enabled", config.Enabled, "mode", config.Mode, "paranoia", config.ParanoiaLevel, "threshold", config.InboundThreshold)
 		write(w, 200, map[string]string{"message": message})
 	})
+	mux.HandleFunc("POST /check-crs-update", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		message, err := waf.CheckCRSUpdateLocal()
+		if err != nil {
+			logger.Warn("check CRS update", "error", err)
+			write(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]string{"message": message})
+	})
+	mux.HandleFunc("POST /upgrade-crs", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		message, err := waf.UpgradeCRSLocal()
+		if err != nil {
+			logger.Warn("upgrade CRS", "error", err)
+			write(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		logger.Info("OWASP CRS maintenance completed", "message", message)
+		write(w, 200, map[string]string{"message": message})
+	})
 	logger.Info("WAF helper ready", "socket", waf.SocketPath)
 	if err := http.Serve(listener, mux); err != nil {
 		logger.Error("serve", "error", err)

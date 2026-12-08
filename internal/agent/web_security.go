@@ -273,7 +273,7 @@ func phpPoolChecks(minor string) []model.SecurityCheck {
 }
 
 func collectWAFStatus() *model.WAFStatus {
-	defaults := model.WAFStatus{Installed: false, Mode: "detection", Scope: "all", ParanoiaLevel: 1, InboundThreshold: 5, OutboundThreshold: 4, RequestBodyLimitMB: 128, AuditLogging: true}
+	defaults := model.WAFStatus{Installed: false, Mode: "detection", Scope: "all", ParanoiaLevel: 1, InboundThreshold: 5, OutboundThreshold: 4, RequestBodyLimitMB: 128, AuditLogging: true, BlockKnownScanner: true, BlockUploadProgress: true, DetectPHPLeaks: true}
 	raw, err := os.ReadFile("/etc/morrow-warden/waf.json")
 	if err != nil {
 		defaults.AvailableSites = collectPHPSites()
@@ -302,8 +302,29 @@ func collectWAFStatus() *model.WAFStatus {
 	if status.RequestBodyLimitMB == 0 {
 		status.RequestBodyLimitMB = 128
 	}
+	if !strings.Contains(string(raw), `"blockKnownScanner"`) {
+		status.BlockKnownScanner = true
+	}
+	if !strings.Contains(string(raw), `"blockUploadProgress"`) {
+		status.BlockUploadProgress = true
+	}
+	if !strings.Contains(string(raw), `"detectPhpLeaks"`) {
+		status.DetectPHPLeaks = true
+	}
+	status.PHP2ShellDirectRules = hasPHP2ShellDirectRules()
 	status.AvailableSites = collectPHPSites()
 	return &status
+}
+
+func hasPHP2ShellDirectRules() bool {
+	paths, _ := filepath.Glob("/etc/nginx/modsec/coreruleset/rules/*.conf")
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err == nil && (strings.Contains(string(raw), "id:933230") || strings.Contains(string(raw), "id:933240") || strings.Contains(string(raw), "id:933250")) {
+			return true
+		}
+	}
+	return false
 }
 
 func collectPHPSites() []string {

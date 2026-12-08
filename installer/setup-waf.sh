@@ -158,6 +158,7 @@ cat >"$MODSEC_DIR/morrow-overrides.conf" <<'EOF'
 SecAction "id:1001001,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=1,setvar:tx.executing_paranoia_level=1"
 SecAction "id:1001002,phase:1,pass,nolog,t:none,setvar:tx.inbound_anomaly_score_threshold=5,setvar:tx.outbound_anomaly_score_threshold=4"
 SecRule SERVER_NAME "!@pmFromFile /etc/nginx/modsec/morrow-enabled-hosts.data" "id:1001004,phase:1,pass,nolog,ctl:ruleEngine=Off"
+SecRule ARGS_NAMES "@streq PHP_SESSION_UPLOAD_PROGRESS" "id:1001050,phase:2,deny,status:418,log,auditlog,msg:'PHP session upload progress blocked',tag:'morrow/php2shell'"
 EOF
 cat >"$MODSEC_DIR/morrow-after.conf" <<'EOF'
 SecRuleUpdateActionById 949110 "deny,status:418,log,auditlog"
@@ -194,7 +195,7 @@ python3 - "$STATUS" "$MODSECURITY_VERSION" "$CRS_VERSION" <<'PY'
 import json,sys
 from datetime import datetime,timezone
 sites=[line.strip() for line in open('/etc/nginx/modsec/morrow-enabled-hosts.data') if line.strip()]
-json.dump({'installed':True,'engine':sys.argv[2],'crs':sys.argv[3],'enabled':True,'mode':'blocking','scope':'php','sites':sites,'paranoiaLevel':1,'inboundThreshold':5,'outboundThreshold':4,'requestBodyLimitMb':128,'responseInspection':False,'auditLogging':True,'trustedIps':[],'excludedRuleIds':[],'exclusions':[],'updatedAt':datetime.now(timezone.utc).isoformat()},open(sys.argv[1],'w'),indent=2); open(sys.argv[1],'a').write('\n')
+json.dump({'installed':True,'engine':sys.argv[2],'crs':sys.argv[3],'enabled':True,'mode':'blocking','scope':'php','sites':sites,'paranoiaLevel':1,'inboundThreshold':5,'outboundThreshold':4,'requestBodyLimitMb':128,'responseInspection':False,'auditLogging':True,'trustedIps':[],'excludedRuleIds':[],'exclusions':[],'blockKnownScanner':True,'blockUploadProgress':True,'detectPhpLeaks':True,'updatedAt':datetime.now(timezone.utc).isoformat()},open(sys.argv[1],'w'),indent=2); open(sys.argv[1],'a').write('\n')
 PY
 chown root:morrow-warden "$STATUS"; chmod 0640 "$STATUS"
 install_block_page
