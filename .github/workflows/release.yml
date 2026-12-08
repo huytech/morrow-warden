@@ -23,11 +23,12 @@ jobs:
           node-version: "24.23.0"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Test Go and installers
-        run: |
-          go test ./...
-          go vet ./...
-          bash -n installer/*.sh
+      - name: Test Go
+        run: go test ./...
+      - name: Vet Go
+        run: go vet ./...
+      - name: Validate installers
+        run: bash -n installer/*.sh
       - name: Build dashboard
         working-directory: web
         run: |

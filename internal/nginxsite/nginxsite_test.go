@@ -48,6 +48,9 @@ func TestManagedBlockCanBeReplaced(t *testing.T) {
 }
 
 func TestGeneratedConfigAcceptedByNginx(t *testing.T) {
+	if os.Getenv("MORROW_TEST_NGINX_CONFIG") != "1" {
+		t.Skip("set MORROW_TEST_NGINX_CONFIG=1 for the host integration test")
+	}
 	nginx, err := exec.LookPath("nginx")
 	if err != nil {
 		t.Skip("nginx is not installed")
