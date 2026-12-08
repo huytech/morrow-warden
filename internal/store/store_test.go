@@ -172,6 +172,12 @@ func TestCompletedFirewallActionUpdatesAgentImmediately(t *testing.T) {
 	if len(got.FirewallRules) != 1 || !got.FirewallRules[0].Permanent || !got.ThreatActors[0].Blocked {
 		t.Fatalf("block was not reflected immediately: %#v", got)
 	}
+	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", FirewallRules: []model.FirewallRule{{Kind: "ip", Target: "198.51.100.20", ExpiresIn: "9m30s"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if expiry := s.Agents()[0].FirewallRules[0].ExpiresIn; expiry != "9m30s" {
+		t.Fatalf("reported nft expiry was replaced: %s", expiry)
+	}
 }
 
 func TestAutoDefenseEscalatesAndBlacklistsRepeatOffender(t *testing.T) {

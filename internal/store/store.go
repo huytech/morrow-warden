@@ -208,14 +208,24 @@ func (s *Store) overlayManagedFirewallRulesLocked(agentID string, reported []mod
 	now := time.Now().UTC()
 	for _, action := range latest {
 		kind := strings.TrimPrefix(strings.TrimPrefix(action.Type, "block_"), "unblock_")
-		filtered := values[:0]
+		if strings.HasPrefix(action.Type, "unblock_") {
+			filtered := values[:0]
+			for _, rule := range values {
+				if rule.Kind != kind || rule.Target != action.Target {
+					filtered = append(filtered, rule)
+				}
+			}
+			values = filtered
+			continue
+		}
+		reported := false
 		for _, rule := range values {
-			if rule.Kind != kind || rule.Target != action.Target {
-				filtered = append(filtered, rule)
+			if rule.Kind == kind && rule.Target == action.Target {
+				reported = true
+				break
 			}
 		}
-		values = filtered
-		if !strings.HasPrefix(action.Type, "block_") {
+		if reported {
 			continue
 		}
 		permanent := action.TTLSeconds == 0
