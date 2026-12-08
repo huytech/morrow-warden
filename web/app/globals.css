@@ -578,3 +578,9 @@ td:last-child svg { width: 15px; }
 .web-stack-grid small { margin-top: 4px; color: var(--muted); font-size: 9px; }
 @media (max-width: 1080px) { .web-stack-grid { grid-template-columns: 1fr 1fr; } .web-stack-grid > div:nth-child(2) { border-right: 0; } .web-stack-grid > div:nth-child(-n+2) { border-bottom: 1px solid var(--soft-line); } }
 @media (max-width: 620px) { .web-stack-panel { margin-top: 10px; } .web-stack-grid { grid-template-columns: 1fr; } .web-stack-grid > div { border-right: 0; border-bottom: 1px solid var(--soft-line); } .web-stack-grid > div:last-child { border-bottom: 0; } }
+
+/* Audit events must never widen the dashboard column. */
+.activity-panel, .event-list, .event, .event > div { min-width: 0; max-width: 100%; }
+.activity-panel, .event-list { overflow: hidden; }
+.event > div { flex: 1; }
+.event b, .event p { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; white-space: normal; }
