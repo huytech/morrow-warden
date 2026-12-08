@@ -20,15 +20,17 @@ import (
 )
 
 var sshSourcePattern = regexp.MustCompile(`\bfrom\s+((?:\d{1,3}\.){3}\d{1,3})\b`)
-var nftElementPattern = regexp.MustCompile(`(?m)([0-9a-fA-F:.]+|\d+)\s+timeout\s+[^\s,}]+(?:\s+expires\s+([^\s,}]+))?`)
+var nftElementsPattern = regexp.MustCompile(`(?s)elements\s*=\s*\{([^}]*)\}`)
 
 type Collector struct {
-	lastSlow  time.Time
-	slow      model.Heartbeat
-	lastWAF   time.Time
-	wafEvents []model.WAFEvent
-	lastSites time.Time
-	webSites  []model.WebSitePolicy
+	lastSlow      time.Time
+	slow          model.Heartbeat
+	lastWAF       time.Time
+	wafEvents     []model.WAFEvent
+	lastSites     time.Time
+	webSites      []model.WebSitePolicy
+	lastThreats   time.Time
+	threatSignals []model.ThreatSignal
 }
 
 func NewCollector() *Collector { return &Collector{} }
@@ -48,7 +50,7 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		OpenPorts: []model.Port{}, FailedSSHSources: []model.SSHSource{},
 		SuspiciousProcesses: []model.SuspiciousProcess{}, FirewallRules: []model.FirewallRule{},
 		SecurityChecks: []model.SecurityCheck{}, FailedServices: []model.ServiceStatus{},
-		WebRuntimes: []model.WebRuntime{}, WebSecurityChecks: []model.SecurityCheck{}, WebSites: []model.WebSitePolicy{},
+		WebRuntimes: []model.WebRuntime{}, WebSecurityChecks: []model.SecurityCheck{}, WebSites: []model.WebSitePolicy{}, ThreatSignals: []model.ThreatSignal{},
 	}
 	if runtime.GOOS != "linux" {
 		hb.FirewallBackend = "unavailable"
@@ -81,6 +83,11 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		c.lastWAF = time.Now()
 	}
 	hb.WAFEvents = append([]model.WAFEvent(nil), c.wafEvents...)
+	if c.lastThreats.IsZero() || time.Since(c.lastThreats) >= 10*time.Second {
+		c.threatSignals = collectHTTPThreatSignals()
+		c.lastThreats = time.Now()
+	}
+	hb.ThreatSignals = append([]model.ThreatSignal(nil), c.threatSignals...)
 	return hb
 }
 
@@ -323,11 +330,16 @@ func collectFirewallRules() []model.FirewallRule {
 
 func parseNftSet(raw, kind string) []model.FirewallRule {
 	values := []model.FirewallRule{}
-	for _, match := range nftElementPattern.FindAllStringSubmatch(raw, -1) {
-		if len(match) < 2 {
+	match := nftElementsPattern.FindStringSubmatch(raw)
+	if len(match) != 2 {
+		return values
+	}
+	for _, item := range strings.Split(match[1], ",") {
+		fields := strings.Fields(strings.TrimSpace(item))
+		if len(fields) == 0 {
 			continue
 		}
-		target := match[1]
+		target := fields[0]
 		if kind == "ip" && net.ParseIP(target) == nil {
 			continue
 		}
@@ -337,10 +349,16 @@ func parseNftSet(raw, kind string) []model.FirewallRule {
 			}
 		}
 		expires := ""
-		if len(match) > 2 {
-			expires = match[2]
+		permanent := true
+		for index, field := range fields {
+			if field == "timeout" {
+				permanent = false
+			}
+			if field == "expires" && index+1 < len(fields) {
+				expires = fields[index+1]
+			}
 		}
-		values = append(values, model.FirewallRule{Kind: kind, Target: target, ExpiresIn: expires})
+		values = append(values, model.FirewallRule{Kind: kind, Target: target, ExpiresIn: expires, Permanent: permanent})
 	}
 	return values
 }

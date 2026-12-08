@@ -584,3 +584,15 @@ td:last-child svg { width: 15px; }
 .activity-panel, .event-list { overflow: hidden; }
 .event > div { flex: 1; }
 .event b, .event p { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; white-space: normal; }
+.threat-heading { align-items: center; }
+.threat-heading .search { width: min(320px, 45%); }
+.threat-table td { vertical-align: middle; }
+.threat-table td:first-child small, .threat-table td:nth-child(2) > small { display: block; max-width: 280px; overflow: hidden; margin-top: 5px; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.threat-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.threat-tags span { padding: 4px 7px; border-radius: 999px; background: #f0f5f3; color: #52645e; font-size: 9px; font-weight: 650; }
+.risk-score { display: inline-grid; min-width: 34px; height: 27px; place-items: center; border-radius: 7px; background: var(--amber-soft); color: var(--amber); font-size: 10px; font-weight: 750; }
+.risk-score.high { background: #fff0e8; color: #b45309; }
+.risk-score.critical { background: var(--red-soft); color: var(--red); }
+.threat-block-control { display: flex; align-items: center; gap: 6px; }
+.threat-block-control select { width: 92px; height: 31px; padding: 0 25px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: white; color: #43534e; font-size: 10px; }
+@media (max-width: 760px) { .threat-heading { align-items: stretch; flex-direction: column; } .threat-heading .search { width: 100%; } }

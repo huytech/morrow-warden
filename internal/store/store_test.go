@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/huytech/morrow-warden/internal/model"
 )
@@ -109,5 +110,46 @@ func TestAddActionRejectsDuplicatePendingAndActiveRules(t *testing.T) {
 	}
 	if _, err := s.AddAction(active.ID, req); !errors.Is(err, ErrActionAlreadyActive) {
 		t.Fatalf("expected active conflict, got %v", err)
+	}
+}
+
+func TestHeartbeatAggregatesAndDeduplicatesThreatActors(t *testing.T) {
+	s, _ := New("")
+	agent, _, _ := s.Enroll("Server", "host")
+	when := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
+	hb := model.Heartbeat{
+		Name: "Server", Hostname: "host",
+		FailedSSHSources: []model.SSHSource{{IP: "198.51.100.10", Attempts: 4}},
+		ThreatSignals:    []model.ThreatSignal{{ID: "nginx:test", Time: when, IP: "198.51.100.10", Source: "nginx", Category: "wordpress_login", Host: "example.com", Path: "/wp-login.php"}},
+		WAFEvents:        []model.WAFEvent{{ID: "waf-test", Time: when, ClientIP: "203.0.113.8", Host: "example.com", URI: "/.env", Blocked: true}},
+	}
+	if err := s.Heartbeat(agent.ID, hb); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Heartbeat(agent.ID, hb); err != nil {
+		t.Fatal(err)
+	}
+	agents := s.Agents()
+	if len(agents) != 1 || len(agents[0].ThreatActors) != 2 {
+		t.Fatalf("unexpected actors: %#v", agents)
+	}
+	var login model.ThreatActor
+	for _, actor := range agents[0].ThreatActors {
+		if actor.IP == "198.51.100.10" {
+			login = actor
+		}
+	}
+	if login.Attempts != 5 || len(login.Categories) != 2 {
+		t.Fatalf("signal was not deduplicated: %#v", login)
+	}
+
+	hb.FirewallRules = []model.FirewallRule{{Kind: "ip", Target: "198.51.100.10", Permanent: true}}
+	if err := s.Heartbeat(agent.ID, hb); err != nil {
+		t.Fatal(err)
+	}
+	for _, actor := range s.Agents()[0].ThreatActors {
+		if actor.IP == "198.51.100.10" && (!actor.Blocked || !actor.Permanent) {
+			t.Fatalf("block state missing: %#v", actor)
+		}
 	}
 }

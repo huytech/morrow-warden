@@ -38,6 +38,9 @@ func (m *Manager) Apply(kind, target string, ttlSeconds int) (string, error) {
 		if localAddress(ip) {
 			return "", errors.New("the server's own IP address is protected")
 		}
+		if ttlSeconds == 0 {
+			return m.script(fmt.Sprintf("add element inet morrow_warden blocked_ipv4 { %s }\n", ip.String()))
+		}
 		return m.script(fmt.Sprintf("add element inet morrow_warden blocked_ipv4 { %s timeout %ds }\n", ip.String(), boundedTTL(ttlSeconds)))
 	case "unblock_ip":
 		ip := net.ParseIP(target)
@@ -86,8 +89,8 @@ func boundedTTL(value int) int {
 	if value < 60 {
 		return 60
 	}
-	if value > 86400 {
-		return 86400
+	if value > 2592000 {
+		return 2592000
 	}
 	return value
 }

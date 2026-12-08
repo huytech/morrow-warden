@@ -267,8 +267,10 @@ func validateAction(req model.ActionRequest, protectedPorts ...int) error {
 		}
 		return nil
 	}
-	if req.TTLSeconds < 60 || req.TTLSeconds > 86400 {
-		return errors.New("TTL must be between 60 seconds and 24 hours")
+	if req.Type == "block_ip" && req.TTLSeconds == 0 {
+		// Permanent IP blocks are allowed; operator and local-address protections still apply.
+	} else if req.TTLSeconds < 60 || req.TTLSeconds > 2592000 {
+		return errors.New("TTL must be between 60 seconds and 30 days, or 0 for a permanent IP block")
 	}
 	switch req.Type {
 	case "block_ip", "unblock_ip":

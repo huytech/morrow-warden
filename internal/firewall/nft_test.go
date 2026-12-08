@@ -6,7 +6,7 @@ import (
 )
 
 func TestTTLBounds(t *testing.T) {
-	if boundedTTL(1) != 60 || boundedTTL(999999) != 86400 || boundedTTL(300) != 300 {
+	if boundedTTL(1) != 60 || boundedTTL(9999999) != 2592000 || boundedTTL(300) != 300 {
 		t.Fatal("TTL bounds are incorrect")
 	}
 }

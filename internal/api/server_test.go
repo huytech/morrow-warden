@@ -58,6 +58,12 @@ func TestActionValidationProtectsSSH(t *testing.T) {
 	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "192.0.2.5", TTLSeconds: 300}, 22); err != nil {
 		t.Fatal(err)
 	}
+	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "192.0.2.5", TTLSeconds: 0}, 22); err != nil {
+		t.Fatalf("permanent IP block rejected: %v", err)
+	}
+	if err := validateAction(model.ActionRequest{Type: "block_port", Target: "8080", TTLSeconds: 0}, 22); err == nil {
+		t.Fatal("permanent port block must remain unsupported")
+	}
 	if err := validateAction(model.ActionRequest{Type: "block_ip", Target: "127.0.0.1", TTLSeconds: 300}, 22); err == nil {
 		t.Fatal("loopback address must be protected")
 	}

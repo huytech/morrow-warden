@@ -21,11 +21,11 @@ func TestParseNftSet(t *testing.T) {
  set blocked_ipv4 {
   type ipv4_addr
   flags timeout
-  elements = { 198.51.100.4 timeout 1h expires 32m10s, 203.0.113.8 timeout 5m expires 4m2s }
+  elements = { 198.51.100.4 timeout 1h expires 32m10s, 203.0.113.8 }
  }
 }`
 	values := parseNftSet(raw, "ip")
-	if len(values) != 2 || values[0].Target != "198.51.100.4" || values[0].ExpiresIn != "32m10s" {
+	if len(values) != 2 || values[0].Target != "198.51.100.4" || values[0].ExpiresIn != "32m10s" || !values[1].Permanent {
 		t.Fatalf("unexpected rules: %#v", values)
 	}
 }
@@ -56,5 +56,15 @@ func TestPHPSpawnedUtilityDetection(t *testing.T) {
 	}
 	if phpSpawnedUtility(processes[12], processes) {
 		t.Fatal("normal service was incorrectly detected")
+	}
+}
+
+func TestParseHTTPThreatSignals(t *testing.T) {
+	raw := `68.183.32.21 - - [08/Dec/2026:12:38:12 +0700] "POST /wp-login.php HTTP/1.1" 200 9645 "https://namoheritage.com.vn/wp-login.php" "bot"
+68.183.32.21 - - [08/Dec/2026:12:40:17 +0700] "GET /?author=1 HTTP/1.1" 301 5 "-" "bot"
+203.0.113.5 - - [08/Dec/2026:12:41:00 +0700] "GET /about HTTP/1.1" 200 500 "-" "browser"`
+	values := parseHTTPThreatSignals(raw)
+	if len(values) != 2 || values[0].Category != "wordpress_login" || values[0].Host != "namoheritage.com.vn" || values[1].Category != "wordpress_user_enum" {
+		t.Fatalf("unexpected threat signals: %#v", values)
 	}
 }

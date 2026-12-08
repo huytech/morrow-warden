@@ -1,12 +1,12 @@
 # Morrow Warden
 
-Morrow Warden is a lightweight server security dashboard. Its default standalone mode installs the dashboard, local Go control plane and agent on one Ubuntu server. The agent reports host posture and executes narrowly scoped, temporary nftables actions.
+Morrow Warden is a lightweight server security dashboard. Its default standalone mode installs the dashboard, local Go control plane and agent on one Ubuntu server. The agent reports host posture and executes narrowly scoped nftables actions with explicit expiry or permanent IP blocking.
 
-## Standalone 0.6.4
+## Standalone 0.7.0
 
 - Agent enrollment with a deployment token.
 - Heartbeats with load, memory, disk, uptime, listening ports and failed systemd services.
-- Ranked SSH attack sources from the last 24 hours with one-click temporary blocking.
+- Persistent threat intelligence combining SSH, WAF and WordPress/Nginx signals by source IP.
 - Concrete suspicious-process details for executables running from `/tmp`, shared memory or deleted paths.
 - Active managed nftables rules with expiry and one-click unblock.
 - Host hardening checks for SSH, firewall, disk capacity, reboot state and failed services.
@@ -23,8 +23,8 @@ Morrow Warden is a lightweight server security dashboard. Its default standalone
 - One-command installation builds a compatible Nginx connector when needed, prepares ModSecurity/CRS and enables the default PHP-only Blocking policy at PL1 with anomaly threshold 5.
 - A narrow root helper applies WAF changes through a Unix socket and validates Nginx before reload.
 - Observe-only mode by default.
-- Temporary IPv4 and TCP-port blocks through a dedicated `inet morrow_warden` nftables table.
-- Automatic nftables expiry from 60 seconds to 24 hours.
+- Managed IPv4 and temporary TCP-port blocks through a dedicated `inet morrow_warden` nftables table.
+- Managed nftables expiry from 60 seconds to 30 days, plus explicit permanent IP blocks.
 - SSH port 22 protected in the API and agent.
 - Durable JSON audit store with atomic writes, fsync and automatic backup recovery.
 - Responsive dashboard with an admin login, signed 12-hour session and per-IP login throttling.
@@ -73,7 +73,7 @@ Before a GitHub release exists, copy the local archive, its `.sha256` file and `
 
 ```bash
 sudo bash install-standalone.sh \
-  --archive ./morrow-warden-standalone_0.6.4_linux_amd64.tar.gz \
+  --archive ./morrow-warden-standalone_0.7.0_linux_amd64.tar.gz \
   --ip 203.0.113.10
 ```
 
@@ -105,6 +105,6 @@ Add `--apply` only after observing a server and confirming its management path. 
 
 ## Safety model
 
-Morrow Warden does not replace nftables. It owns one isolated table and accepts only validated IPv4 addresses or TCP ports. Block entries have mandatory expiry, port 22 is protected, and the agent runs with `CAP_NET_ADMIN` rather than unrestricted root.
+Morrow Warden does not replace nftables. It owns one isolated table and accepts only validated IPv4 addresses or TCP ports. IP block entries may be temporary or permanent, port 22 and the current operator IP are protected, and the agent runs with `CAP_NET_ADMIN` rather than unrestricted root.
 
 The durable JSON store is designed for one standalone server or a small private fleet. PostgreSQL remains the planned backend for larger centralized deployments. PostgreSQL, signed single-use enrollment tokens, RBAC and policy approvals are the next production milestones.

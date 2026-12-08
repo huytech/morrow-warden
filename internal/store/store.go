@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,10 +16,13 @@ import (
 )
 
 type snapshot struct {
-	Agents  map[string]model.Agent  `json:"agents"`
-	Tokens  map[string]string       `json:"tokens"`
-	Actions map[string]model.Action `json:"actions"`
-	Events  []model.Event           `json:"events"`
+	Agents            map[string]model.Agent                  `json:"agents"`
+	Tokens            map[string]string                       `json:"tokens"`
+	Actions           map[string]model.Action                 `json:"actions"`
+	Events            []model.Event                           `json:"events"`
+	Threats           map[string]map[string]model.ThreatActor `json:"threats,omitempty"`
+	ThreatSeen        map[string]map[string]time.Time         `json:"threatSeen,omitempty"`
+	SSHThreatCounters map[string]map[string]int               `json:"sshThreatCounters,omitempty"`
 }
 
 var (
@@ -33,7 +37,7 @@ type Store struct {
 }
 
 func New(path string) (*Store, error) {
-	s := &Store{path: path, data: snapshot{Agents: map[string]model.Agent{}, Tokens: map[string]string{}, Actions: map[string]model.Action{}}}
+	s := &Store{path: path, data: snapshot{Agents: map[string]model.Agent{}, Tokens: map[string]string{}, Actions: map[string]model.Action{}, Threats: map[string]map[string]model.ThreatActor{}, ThreatSeen: map[string]map[string]time.Time{}, SSHThreatCounters: map[string]map[string]int{}}}
 	if path == "" {
 		return s, nil
 	}
@@ -58,6 +62,15 @@ func New(path string) (*Store, error) {
 	}
 	if s.data.Actions == nil {
 		s.data.Actions = map[string]model.Action{}
+	}
+	if s.data.Threats == nil {
+		s.data.Threats = map[string]map[string]model.ThreatActor{}
+	}
+	if s.data.ThreatSeen == nil {
+		s.data.ThreatSeen = map[string]map[string]time.Time{}
+	}
+	if s.data.SSHThreatCounters == nil {
+		s.data.SSHThreatCounters = map[string]map[string]int{}
 	}
 	return s, nil
 }
@@ -150,6 +163,7 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 	agent.FirewallRules, agent.SecurityChecks, agent.FailedServices = hb.FirewallRules, hb.SecurityChecks, hb.FailedServices
 	agent.WebRuntimes, agent.WebSecurityChecks, agent.WAF, agent.WAFEvents = hb.WebRuntimes, hb.WebSecurityChecks, hb.WAF, hb.WAFEvents
 	agent.WebSites = hb.WebSites
+	s.updateThreatsLocked(id, &agent, hb)
 	agent.LastSeen, agent.Status = time.Now().UTC(), "online"
 	s.data.Agents[id] = agent
 	if hadHeartbeat && hb.FailedSSH24h >= previousSSH+10 {
@@ -165,6 +179,163 @@ func (s *Store) Heartbeat(id string, hb model.Heartbeat) error {
 		s.addEventLocked(model.Event{AgentID: id, Severity: "critical", Type: "web.runtime_risk", Message: "Web runtime security risk detected", Metadata: map[string]any{"findings": current}})
 	}
 	return s.persistLocked()
+}
+
+func (s *Store) updateThreatsLocked(agentID string, agent *model.Agent, hb model.Heartbeat) {
+	actors := s.data.Threats[agentID]
+	if actors == nil {
+		actors = map[string]model.ThreatActor{}
+		s.data.Threats[agentID] = actors
+	}
+	seen := s.data.ThreatSeen[agentID]
+	if seen == nil {
+		seen = map[string]time.Time{}
+		s.data.ThreatSeen[agentID] = seen
+	}
+	counters := s.data.SSHThreatCounters[agentID]
+	if counters == nil {
+		counters = map[string]int{}
+		s.data.SSHThreatCounters[agentID] = counters
+	}
+	now := time.Now().UTC()
+	for _, source := range hb.FailedSSHSources {
+		previous := counters[source.IP]
+		delta := source.Attempts - previous
+		if delta < 0 {
+			delta = source.Attempts
+		}
+		if delta > 0 {
+			mergeThreatActor(actors, model.ThreatSignal{Time: now, IP: source.IP, Source: "ssh", Category: "ssh_bruteforce", Count: delta})
+		}
+		counters[source.IP] = source.Attempts
+	}
+	for _, event := range hb.WAFEvents {
+		id := "waf:" + event.ID
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = event.Time
+		mergeThreatActor(actors, model.ThreatSignal{ID: id, Time: event.Time, IP: event.ClientIP, Source: "waf", Category: classifyWAFThreat(event), Host: event.Host, Path: event.URI, Count: 1})
+	}
+	for _, signal := range hb.ThreatSignals {
+		if signal.ID == "" {
+			continue
+		}
+		if _, ok := seen[signal.ID]; ok {
+			continue
+		}
+		seen[signal.ID] = signal.Time
+		mergeThreatActor(actors, signal)
+	}
+	cutoff := now.Add(-30 * 24 * time.Hour)
+	for id, when := range seen {
+		if when.Before(cutoff) {
+			delete(seen, id)
+		}
+	}
+	blocked := map[string]model.FirewallRule{}
+	for _, rule := range hb.FirewallRules {
+		if rule.Kind == "ip" {
+			blocked[rule.Target] = rule
+		}
+	}
+	values := make([]model.ThreatActor, 0, len(actors))
+	for ip, actor := range actors {
+		rule, ok := blocked[ip]
+		actor.Blocked, actor.BlockExpiresIn, actor.Permanent = ok, rule.ExpiresIn, rule.Permanent
+		actors[ip] = actor
+		values = append(values, actor)
+	}
+	sort.Slice(values, func(i, j int) bool {
+		if values[i].Blocked != values[j].Blocked {
+			return values[i].Blocked
+		}
+		if values[i].Score != values[j].Score {
+			return values[i].Score > values[j].Score
+		}
+		return values[i].LastSeen.After(values[j].LastSeen)
+	})
+	if len(values) > 250 {
+		values = values[:250]
+	}
+	agent.ThreatActors = values
+}
+
+func mergeThreatActor(actors map[string]model.ThreatActor, signal model.ThreatSignal) {
+	if signal.IP == "" {
+		return
+	}
+	count := signal.Count
+	if count < 1 {
+		count = 1
+	}
+	when := signal.Time
+	if when.IsZero() {
+		when = time.Now().UTC()
+	}
+	actor := actors[signal.IP]
+	if actor.IP == "" {
+		actor.IP, actor.FirstSeen = signal.IP, when
+	}
+	if actor.FirstSeen.IsZero() || when.Before(actor.FirstSeen) {
+		actor.FirstSeen = when
+	}
+	if actor.LastSeen.IsZero() || when.After(actor.LastSeen) {
+		actor.LastSeen = when
+		actor.LastPath = signal.Path
+	}
+	actor.Attempts += count
+	actor.Score += threatWeight(signal.Category) * count
+	if actor.Score > 100 {
+		actor.Score = 100
+	}
+	actor.Sources = appendUnique(actor.Sources, signal.Source)
+	actor.Categories = appendUnique(actor.Categories, signal.Category)
+	actor.Hosts = appendUnique(actor.Hosts, signal.Host)
+	actors[signal.IP] = actor
+}
+
+func appendUnique(values []string, value string) []string {
+	if value == "" {
+		return values
+	}
+	for _, current := range values {
+		if current == value {
+			return values
+		}
+	}
+	values = append(values, value)
+	sort.Strings(values)
+	return values
+}
+
+func threatWeight(category string) int {
+	switch category {
+	case "webshell_probe":
+		return 12
+	case "sensitive_file_probe":
+		return 8
+	case "wordpress_login", "wordpress_xmlrpc", "wordpress_user_enum":
+		return 4
+	case "waf_exploit":
+		return 6
+	default:
+		return 2
+	}
+}
+
+func classifyWAFThreat(event model.WAFEvent) string {
+	value := strings.ToLower(event.URI + " " + strings.Join(event.Messages, " "))
+	switch {
+	case strings.Contains(value, "shell") || strings.Contains(value, "cache.php") || strings.Contains(value, "wso.php"):
+		return "webshell_probe"
+	case strings.Contains(value, ".env") || strings.Contains(value, ".git") || strings.Contains(value, "phpinfo") || strings.Contains(value, "wp-config"):
+		return "sensitive_file_probe"
+	case len(event.RuleIDs) > 0:
+		return "waf_exploit"
+	default:
+		return "waf_scan"
+	}
 }
 
 func webFailureCount(runtimes []model.WebRuntime, checks []model.SecurityCheck) int {

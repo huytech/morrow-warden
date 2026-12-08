@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.6.4"
+const Version = "0.7.0"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -26,6 +26,33 @@ type FirewallRule struct {
 	Kind      string `json:"kind"`
 	Target    string `json:"target"`
 	ExpiresIn string `json:"expiresIn,omitempty"`
+	Permanent bool   `json:"permanent,omitempty"`
+}
+
+type ThreatSignal struct {
+	ID       string    `json:"id"`
+	Time     time.Time `json:"time"`
+	IP       string    `json:"ip"`
+	Source   string    `json:"source"`
+	Category string    `json:"category"`
+	Host     string    `json:"host,omitempty"`
+	Path     string    `json:"path,omitempty"`
+	Count    int       `json:"count,omitempty"`
+}
+
+type ThreatActor struct {
+	IP             string    `json:"ip"`
+	Attempts       int       `json:"attempts"`
+	Score          int       `json:"score"`
+	Sources        []string  `json:"sources"`
+	Categories     []string  `json:"categories"`
+	Hosts          []string  `json:"hosts,omitempty"`
+	FirstSeen      time.Time `json:"firstSeen"`
+	LastSeen       time.Time `json:"lastSeen"`
+	LastPath       string    `json:"lastPath,omitempty"`
+	Blocked        bool      `json:"blocked"`
+	BlockExpiresIn string    `json:"blockExpiresIn,omitempty"`
+	Permanent      bool      `json:"permanent,omitempty"`
 }
 
 type SecurityCheck struct {
@@ -161,6 +188,7 @@ type Agent struct {
 	WebSecurityChecks   []SecurityCheck     `json:"webSecurityChecks"`
 	WAF                 *WAFStatus          `json:"waf,omitempty"`
 	WAFEvents           []WAFEvent          `json:"wafEvents"`
+	ThreatActors        []ThreatActor       `json:"threatActors"`
 	WebSites            []WebSitePolicy     `json:"webSites"`
 	OpenPorts           []Port              `json:"openPorts"`
 	LastSeen            time.Time           `json:"lastSeen"`
@@ -194,6 +222,7 @@ type Heartbeat struct {
 	WebSecurityChecks   []SecurityCheck     `json:"webSecurityChecks"`
 	WAF                 *WAFStatus          `json:"waf,omitempty"`
 	WAFEvents           []WAFEvent          `json:"wafEvents"`
+	ThreatSignals       []ThreatSignal      `json:"threatSignals"`
 	WebSites            []WebSitePolicy     `json:"webSites"`
 	OpenPorts           []Port              `json:"openPorts"`
 }
