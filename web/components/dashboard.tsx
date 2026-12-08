@@ -17,6 +17,7 @@ type ServiceStatus = { name: string; state: string; description?: string };
 type WebRuntime = { kind: string; version: string; status: "pass" | "warn" | "fail"; detail: string; service?: string; path?: string };
 type WAFExclusion = { host: string; path?: string; ruleIds: number[]; target?: string };
 type WAFEvent = { id: string; time: string; blocked: boolean; host: string; uri: string; clientIp: string; ruleIds: number[]; messages: string[] };
+type WebSitePolicy = { host: string; server: "nginx" | "apache" | "caddy" | "other"; serverVersion?: string; serverActive: boolean; aliases?: string[]; php: boolean; supported: boolean; mode: "off" | "observe" | "enforce"; requestsPerSec: number; burst: number; connections: number; cache: "off" | "5m" | "15m" | "60m"; cacheMaxMb: number; updatedAt?: string };
 type WAFStatus = { installed: boolean; engine?: string; crs?: string; enabled: boolean; mode?: "detection" | "blocking"; scope?: "all" | "php" | "selected"; sites?: string[]; availableSites?: string[]; paranoiaLevel?: number; inboundThreshold?: number; outboundThreshold?: number; requestBodyLimitMb?: number; responseInspection?: boolean; auditLogging?: boolean; trustedIps?: string[]; excludedRuleIds?: number[]; exclusions?: WAFExclusion[]; blockKnownScanner?: boolean; blockUploadProgress?: boolean; detectPhpLeaks?: boolean; php2shellDirectRules?: boolean; crsLatest?: string; crsUpdateAvailable?: boolean; crsLastChecked?: string; crsUpdateError?: string; updatedAt?: string };
 type Agent = {
   id: string; name: string; hostname: string; os: string; kernel: string; arch: string;
@@ -25,18 +26,18 @@ type Agent = {
   failedSsh24h: number; suspiciousCount: number; rebootRequired: boolean;
   failedSshSources?: SSHSource[]; suspiciousProcesses?: SuspiciousProcess[];
   firewallRules?: FirewallRule[]; securityChecks?: SecurityCheck[];
-  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; waf?: WAFStatus; wafEvents?: WAFEvent[]; openPorts: Port[]; lastSeen: string;
+  failedServices?: ServiceStatus[]; webRuntimes?: WebRuntime[]; webSecurityChecks?: SecurityCheck[]; waf?: WAFStatus; wafEvents?: WAFEvent[]; webSites?: WebSitePolicy[]; openPorts: Port[]; lastSeen: string;
   firstSeen: string; status: string;
 };
 type Overview = { totalAgents: number; onlineAgents: number; openPorts: number; failedSsh24h: number; suspiciousSignals: number; averageMemory: number };
 type EventItem = { id: string; agentId?: string; severity: string; type: string; message: string; metadata?: Record<string, unknown>; createdAt: string };
 type ActionItem = { id: string; agentId: string; type: string; target: string; status: "queued" | "running" };
 type DashboardSnapshot = { overview: Overview; agents: Agent[]; events: EventItem[]; actions: ActionItem[] };
-export type View = "overview" | "agents" | "threats" | "firewall" | "waf" | "web" | "system" | "events";
+export type View = "overview" | "agents" | "threats" | "firewall" | "waf" | "sites" | "web" | "system" | "events";
 type ActionInput = { type: string; target: string; ttlSeconds: number };
 
 const emptyOverview: Overview = { totalAgents: 0, onlineAgents: 0, openPorts: 0, failedSsh24h: 0, suspiciousSignals: 0, averageMemory: 0 };
-const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", waf: "/waf", web: "/web-security", system: "/system", events: "/activity" };
+const routes: Record<View, string> = { overview: "/", agents: "/servers", threats: "/threats", firewall: "/firewall", waf: "/waf", sites: "/websites", web: "/web-security", system: "/system", events: "/activity" };
 const viewsByPath = Object.fromEntries(Object.entries(routes).map(([view, path]) => [path, view])) as Record<string, View>;
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -128,7 +129,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
       const action = await api<ActionItem>(`agents/${agent.id}/actions`, { method: "POST", body: JSON.stringify(input) });
       setActions(current => [...current.filter(item => item.id !== action.id), action]);
       setActionOpen(false);
-      setNotice(input.type === "configure_waf" ? "WAF configuration queued" : input.type === "check_crs_update" ? "CRS update check queued" : input.type === "upgrade_crs" ? "CRS upgrade queued" : agent.applyEnabled ? "Firewall action queued" : "Dry run queued; apply mode is disabled");
+      setNotice(input.type === "configure_waf" ? "WAF configuration queued" : input.type === "check_crs_update" ? "CRS update check queued" : input.type === "upgrade_crs" ? "CRS upgrade queued" : input.type === "configure_nginx_site" ? "Nginx site policy queued" : input.type === "clear_nginx_site_cache" ? "Cache clear queued" : agent.applyEnabled ? "Firewall action queued" : "Dry run queued; apply mode is disabled");
       await refresh();
     } catch (reason) { setNotice(reason instanceof Error ? reason.message : "Could not queue action"); }
     finally { setBusy(false); }
@@ -144,6 +145,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
     { id: "threats" as const, label: "Threats", icon: ShieldAlert, count: overview.failedSsh24h + overview.suspiciousSignals },
     { id: "firewall" as const, label: "Firewall", icon: Flame, count: primary?.firewallRules?.length || 0 },
     { id: "waf" as const, label: "Web WAF", icon: ShieldCheck },
+    { id: "sites" as const, label: "Websites", icon: Network },
     { id: "web" as const, label: "Web security", icon: Code2, count: (primary?.webRuntimes?.filter(runtime => runtime.status !== "pass").length || 0) + (primary?.webSecurityChecks?.filter(check => check.status !== "pass").length || 0) },
     { id: "system" as const, label: "System", icon: Cpu },
     { id: "events" as const, label: "Activity", icon: Activity, count: events.length },
@@ -166,6 +168,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
     threats: "Threat intelligence",
     firewall: "Firewall controls",
     waf: "Web application firewall",
+    sites: "Website traffic and cache",
     web: "PHP and Next.js security",
     system: "System posture",
     events: "Activity log",
@@ -200,6 +203,7 @@ export function Dashboard({ standalone, username, initialView }: { standalone: b
         {view === "threats" ? <ThreatsPage agent={primary} actions={actions} busy={busy} onBlock={ip => primary && void queueAction(primary, { type: "block_ip", target: ip, ttlSeconds: 3600 })} /> : null}
         {view === "firewall" ? <FirewallPage agent={primary} busy={busy} onNewRule={() => primary && openAction(primary)} onUnblock={rule => primary && void queueAction(primary, { type: `unblock_${rule.kind}`, target: rule.target, ttlSeconds: 60 })} /> : null}
         {view === "waf" ? <WAFPage agent={primary} busy={busy} pendingPolicy={actions.some(action => action.type === "configure_waf")} pendingCheck={actions.some(action => action.type === "check_crs_update")} pendingUpgrade={actions.some(action => action.type === "upgrade_crs")} onConfigure={config => primary && void queueAction(primary, { type: "configure_waf", target: JSON.stringify(config), ttlSeconds: 60 })} onMaintenance={type => primary && void queueAction(primary, { type, target: "", ttlSeconds: 60 })} /> : null}
+        {view === "sites" ? <WebSitesPage agent={primary} busy={busy} actions={actions} onConfigure={policy => primary && void queueAction(primary, { type: "configure_nginx_site", target: JSON.stringify(policy), ttlSeconds: 60 })} onClear={host => primary && void queueAction(primary, { type: "clear_nginx_site_cache", target: host, ttlSeconds: 60 })} /> : null}
         {view === "web" ? <WebSecurityPage agent={primary} /> : null}
         {view === "system" ? <SystemPage agent={primary} /> : null}
         {view === "events" ? <EventsPage events={events} agents={agents} /> : null}
@@ -231,6 +235,7 @@ function OverviewPage({ overview, agents, events, standalone, onView, onSelect }
         <EventList events={events.slice(0, 8)} agents={agents} />
       </div>
     </section>
+    {standalone ? <WebStackSummary agent={agents[0]} onView={() => onView("sites")} /> : null}
     <section className="panel exposure-panel">
       <div className="panel-heading"><div><p>{standalone ? "System posture" : "Fleet posture"}</p><h2>Resource and exposure summary</h2></div><span>Average memory {overview.averageMemory.toFixed(0)}%</span></div>
       {standalone ? <StandaloneRuntime agent={agents[0]} /> : <div className="exposure-grid">
@@ -243,6 +248,21 @@ function OverviewPage({ overview, agents, events, standalone, onView, onSelect }
       </div>}
     </section>
   </>;
+}
+
+function WebStackSummary({ agent, onView }: { agent?: Agent; onView: () => void }) {
+  if (!agent) return null;
+  const sites = agent.webSites || [];
+  const servers = Array.from(new Map(sites.map(site => [`${site.server}-${site.serverVersion || ""}`, { name: site.server, version: site.serverVersion, active: site.serverActive, count: sites.filter(item => item.server === site.server && item.serverVersion === site.serverVersion).length }])).values());
+  const runtimes = agent.webRuntimes || [];
+  const php = runtimes.filter(runtime => runtime.kind === "PHP-FPM");
+  const next = runtimes.filter(runtime => runtime.kind === "Next.js");
+  return <section className="panel web-stack-panel"><div className="panel-heading"><div><p>Server inventory</p><h2>Web stack running on this machine</h2></div><button onClick={onView}>Manage websites <ChevronRight /></button></div><div className="web-stack-grid">
+    <div><span><Server /></span><p>Web servers</p><b>{servers.length ? servers.map(server => `${server.name}${server.version ? ` ${server.version}` : ""}${server.active ? "" : " (stopped)"}`).join(" · ") : "None detected"}</b><small>{sites.length} configured websites{servers.length ? ` · ${servers.map(server => `${server.count} ${server.name}`).join(" · ")}` : ""}</small></div>
+    <div><span><Code2 /></span><p>Application runtimes</p><b>{php.length} PHP pools · {next.length} Next.js</b><small>{Array.from(new Set(runtimes.map(runtime => `${runtime.kind} ${runtime.version}`))).join(" · ") || "No active web runtime"}</small></div>
+    <div><span><ShieldCheck /></span><p>Protection</p><b>{agent.waf?.enabled ? `ModSecurity ${agent.waf.engine || ""} · CRS ${agent.waf.crs || ""}` : "WAF disabled"}</b><small>{agent.firewallBackend || "No firewall"} · {agent.applyEnabled ? "apply mode" : "observe mode"}</small></div>
+    <div><span><Cpu /></span><p>Host</p><b>{agent.os} · {agent.cpuCount} CPU</b><small>{agent.kernel || agent.arch} · uptime {duration(agent.uptimeSeconds)}</small></div>
+  </div></section>;
 }
 
 function StandaloneHealth({ agent }: { agent?: Agent }) {
@@ -309,6 +329,31 @@ function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; bu
       {rules.length ? <div className="table-wrap"><table><thead><tr><th>Resource</th><th>Target</th><th>Expires</th><th>Action</th></tr></thead><tbody>{rules.map(rule => <tr key={`${rule.kind}-${rule.target}`}><td><span className="backend">{rule.kind === "ip" ? "IPv4" : "TCP port"}</span></td><td><b className="mono-value">{rule.target}</b></td><td>{rule.expiresIn || "pending refresh"}</td><td><button className="table-action" disabled={busy} onClick={() => onUnblock(rule)}><ShieldCheck />Unblock</button></td></tr>)}</tbody></table></div> : <Empty title="No active managed rules" text="Temporary IP and port blocks created by Morrow Warden will appear here." />}
     </section>
     <div className="safety-note wide-note"><ShieldCheck /><p><b>Management lockout protection.</b> SSH port 22 and the configured dashboard port are rejected by both the control plane and the agent. Every block has a mandatory expiry.</p></div>
+  </div>;
+}
+
+function WebSitesPage({ agent, busy, actions, onConfigure, onClear }: { agent?: Agent; busy: boolean; actions: ActionItem[]; onConfigure: (policy: WebSitePolicy) => void; onClear: (host: string) => void }) {
+  const sites = agent?.webSites || [];
+  const [query, setQuery] = useState("");
+  const [selectedHost, setSelectedHost] = useState("");
+  const selected = sites.find(site => site.host === selectedHost) || sites[0];
+  const [draft, setDraft] = useState<WebSitePolicy | null>(null);
+  useEffect(() => { if (selected) { setSelectedHost(selected.host); setDraft({ ...selected }); } }, [selected?.host, selected?.updatedAt]);
+  if (!agent) return <section className="panel full-panel"><Empty title="No website inventory" text="Wait for the local agent to inspect enabled web-server sites." /></section>;
+  const visible = sites.filter(site => `${site.host} ${(site.aliases || []).join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const pendingPolicy = actions.some(action => action.type === "configure_nginx_site" && (!draft || action.target.includes(`\"host\":\"${draft.host}\"`)));
+  const pendingClear = actions.some(action => action.type === "clear_nginx_site_cache" && action.target === draft?.host);
+  const setNumber = (key: "requestsPerSec" | "burst" | "connections" | "cacheMaxMb", value: string) => setDraft(current => current ? { ...current, [key]: Number(value) || 0 } : current);
+  return <div className="page-stack">
+    <section className="web-security-banner"><Network /><div><b>Per-site web server controls</b><p>Nginx policies are validated and rolled back automatically. Apache and other servers remain visible as detection-only until their adapter is enabled.</p></div><span>{sites.filter(site => site.mode !== "off" || site.cache !== "off").length} managed</span></section>
+    <div className="nginx-sites-layout">
+      <section className="panel nginx-site-list"><div className="panel-heading"><div><p>Enabled PHP sites</p><h2>Websites</h2></div><span>{sites.length}</span></div><label className="search nginx-site-search"><Search /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search domains" /></label><div className="nginx-site-items">{visible.map(site => <button key={site.host} className={selected?.host === site.host ? "active" : ""} onClick={() => setSelectedHost(site.host)}><span className={`site-dot ${site.mode}`}/><div><b>{site.host}</b><small>{site.mode === "off" ? `${site.server}${site.serverVersion ? ` ${site.serverVersion}` : ""} · traffic limits off` : `${site.server}${site.serverVersion ? ` ${site.serverVersion}` : ""} · ${site.mode} · ${site.requestsPerSec} r/s`}{site.cache !== "off" ? ` · cache ${site.cache}` : ""}</small></div><ChevronRight /></button>)}</div></section>
+      {draft ? <section className="panel nginx-policy-editor"><div className="panel-heading"><div><p>Website policy</p><h2>{draft.host}</h2></div><span>{draft.server === "nginx" && draft.supported ? "Nginx managed" : `${draft.server} · detection only`}</span></div><div className="nginx-policy-body">
+        {(draft.aliases || []).length ? <p className="site-aliases">Aliases: {(draft.aliases || []).join(", ")}</p> : null}
+        <div className="nginx-policy-section"><div><b>Traffic protection</b><p>Observe records limit decisions without rejecting requests. Enforce returns HTTP 429. Sites behind a proxy should configure trusted real client IPs first.</p></div><WAFChoice label="Mode" values={["Off", "Observe", "Enforce"]} active={draft.mode[0].toUpperCase()+draft.mode.slice(1)} onChange={value => setDraft(current => current ? { ...current, mode: value.toLowerCase() as WebSitePolicy["mode"] } : current)} /><div className="nginx-number-grid"><label><span>Requests / second</span><input type="number" min="1" max="1000" value={draft.requestsPerSec} onChange={event => setNumber("requestsPerSec",event.target.value)} /></label><label><span>Burst</span><input type="number" min="0" max="5000" value={draft.burst} onChange={event => setNumber("burst",event.target.value)} /></label><label><span>Connections / IP</span><input type="number" min="1" max="1000" value={draft.connections} onChange={event => setNumber("connections",event.target.value)} /></label></div></div>
+        <div className="nginx-policy-section"><div><b>Anonymous page cache</b><p>Only public GET/HEAD responses are cached. Admin, login, API, query strings, sessions, authenticated users and responses setting cookies bypass cache.</p></div><WAFChoice label="Cache lifetime" values={["Off", "5m", "15m", "60m"]} active={draft.cache === "off" ? "Off" : draft.cache} onChange={value => setDraft(current => current ? { ...current, cache: value.toLowerCase() as WebSitePolicy["cache"] } : current)} /><div className="nginx-number-grid single"><label><span>Maximum disk / MB</span><input type="number" min="64" max="4096" value={draft.cacheMaxMb} onChange={event => setNumber("cacheMaxMb",event.target.value)} /></label></div></div>
+      </div><div className="nginx-policy-actions"><button disabled={busy || pendingClear || draft.server !== "nginx"} onClick={() => onClear(draft.host)}><RefreshCw className={pendingClear ? "spin" : ""}/>{pendingClear ? "Clearing..." : "Clear cache"}</button><button className="primary" disabled={busy || pendingPolicy || !draft.supported || draft.server !== "nginx"} onClick={() => onConfigure(draft)}><ShieldCheck />{pendingPolicy ? "Applying..." : "Apply site policy"}</button></div></section> : <section className="panel"><Empty title="No PHP websites found" text="Morrow Warden found no compatible Nginx PHP virtual hosts." /></section>}
+    </div>
   </div>;
 }
 

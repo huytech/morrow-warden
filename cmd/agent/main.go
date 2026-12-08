@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
 	warden "github.com/huytech/morrow-warden/internal/agent"
 	"github.com/huytech/morrow-warden/internal/firewall"
 	"github.com/huytech/morrow-warden/internal/model"
+	"github.com/huytech/morrow-warden/internal/nginxsite"
 	"github.com/huytech/morrow-warden/internal/waf"
 )
 
@@ -67,6 +69,25 @@ func main() {
 				result.Status, result.Message = "failed", "WAF configuration requires Linux"
 			} else if message, applyErr := waf.ApplyViaHelper(wafConfig); applyErr != nil {
 				result.Status, result.Message = "failed", applyErr.Error()
+			} else {
+				result.Message = message
+			}
+		} else if action.Type == "configure_nginx_site" {
+			var policy model.WebSitePolicy
+			if json.Unmarshal([]byte(action.Target), &policy) != nil {
+				result.Status, result.Message = "failed", "invalid Nginx site policy"
+			} else if runtime.GOOS != "linux" {
+				result.Status, result.Message = "failed", "Nginx site policies require Linux"
+			} else if message, applyErr := nginxsite.ApplyViaHelper(policy); applyErr != nil {
+				result.Status, result.Message = "failed", applyErr.Error()
+			} else {
+				result.Message = message
+			}
+		} else if action.Type == "clear_nginx_site_cache" {
+			if runtime.GOOS != "linux" {
+				result.Status, result.Message = "failed", "Nginx cache maintenance requires Linux"
+			} else if message, clearErr := nginxsite.ClearCacheViaHelper(strings.TrimSpace(action.Target)); clearErr != nil {
+				result.Status, result.Message = "failed", clearErr.Error()
 			} else {
 				result.Message = message
 			}

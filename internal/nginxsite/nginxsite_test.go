@@ -1,0 +1,71 @@
+package nginxsite
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/huytech/morrow-warden/internal/model"
+)
+
+func TestValidatePolicy(t *testing.T) {
+	policy := Default("example.com")
+	policy.Mode = "observe"
+	policy.Cache = "15m"
+	if err := Validate(policy); err != nil {
+		t.Fatal(err)
+	}
+	policy.Cache = "forever"
+	if Validate(policy) == nil {
+		t.Fatal("invalid cache duration accepted")
+	}
+}
+
+func TestRenderManagedPolicy(t *testing.T) {
+	policy := model.WebSitePolicy{Host: "example.com", Mode: "observe", RequestsPerSec: 8, Burst: 16, Connections: 12, Cache: "5m", CacheMaxMB: 256}
+	global := renderGlobal(map[string]model.WebSitePolicy{policy.Host: policy})
+	block := renderBlock(policy)
+	for _, value := range []string{"limit_req_zone", "fastcgi_cache_path", "morrow_skip_cache"} {
+		if !strings.Contains(global, value) {
+			t.Fatalf("global config missing %s", value)
+		}
+	}
+	for _, value := range []string{"limit_req_dry_run on", "fastcgi_cache_valid 200 5m", "fastcgi_no_cache", "MORROW_SITE_POLICY_BEGIN"} {
+		if !strings.Contains(block, value) {
+			t.Fatalf("site policy missing %s", value)
+		}
+	}
+}
+
+func TestManagedBlockCanBeReplaced(t *testing.T) {
+	original := "location ~ \\.php$ {\n        # MORROW_SITE_POLICY_BEGIN example.com\n        limit_req zone=x;\n        # MORROW_SITE_POLICY_END example.com\n        fastcgi_pass unix:/run/php.sock;\n}\n"
+	clean := managedBlock.ReplaceAllString(original, "")
+	if strings.Contains(clean, "MORROW_SITE_POLICY") || !strings.Contains(clean, "fastcgi_pass") {
+		t.Fatal("managed policy cleanup damaged the PHP location")
+	}
+}
+
+func TestGeneratedConfigAcceptedByNginx(t *testing.T) {
+	nginx, err := exec.LookPath("nginx")
+	if err != nil {
+		t.Skip("nginx is not installed")
+	}
+	dir := t.TempDir()
+	cacheRoot := filepath.Join(dir, "cache")
+	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	policy := model.WebSitePolicy{Host: "example.com", Mode: "observe", RequestsPerSec: 8, Burst: 16, Connections: 12, Cache: "5m", CacheMaxMB: 64}
+	global := strings.ReplaceAll(renderGlobal(map[string]model.WebSitePolicy{policy.Host: policy}), "/var/cache/nginx/morrow/", cacheRoot+"/")
+	config := "pid " + filepath.Join(dir, "nginx.pid") + ";\nevents {}\nhttp {\n" + global + "server { listen 127.0.0.1:18081; location ~ \\.php$ {\n" + renderBlock(policy) + "fastcgi_pass 127.0.0.1:9000;\n}\n}\n}\n"
+	path := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command(nginx, "-t", "-p", dir+"/", "-c", path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("generated config rejected: %v\n%s\n%s", err, output, config)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/huytech/morrow-warden/internal/model"
+	"github.com/huytech/morrow-warden/internal/nginxsite"
 	"github.com/huytech/morrow-warden/internal/waf"
 )
 
@@ -67,7 +68,44 @@ func main() {
 		logger.Info("OWASP CRS maintenance completed", "message", message)
 		write(w, 200, map[string]string{"message": message})
 	})
-	logger.Info("WAF helper ready", "socket", waf.SocketPath)
+	mux.HandleFunc("POST /apply-nginx-site", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var policy model.WebSitePolicy
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&policy) != nil {
+			write(w, 400, map[string]string{"error": "invalid Nginx site policy"})
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		message, err := nginxsite.ApplyLocal(policy)
+		if err != nil {
+			logger.Warn("apply Nginx site policy", "host", policy.Host, "error", err)
+			write(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]string{"message": message})
+	})
+	mux.HandleFunc("POST /clear-nginx-site-cache", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		var input struct {
+			Host string `json:"host"`
+		}
+		if json.NewDecoder(r.Body).Decode(&input) != nil {
+			write(w, 400, map[string]string{"error": "invalid cache request"})
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		message, err := nginxsite.ClearCacheLocal(input.Host)
+		if err != nil {
+			write(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]string{"message": message})
+	})
+	logger.Info("Security helper ready", "socket", waf.SocketPath)
 	if err := http.Serve(listener, mux); err != nil {
 		logger.Error("serve", "error", err)
 		os.Exit(1)

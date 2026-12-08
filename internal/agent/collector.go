@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/huytech/morrow-warden/internal/model"
+	"github.com/huytech/morrow-warden/internal/nginxsite"
 )
 
 var sshSourcePattern = regexp.MustCompile(`\bfrom\s+((?:\d{1,3}\.){3}\d{1,3})\b`)
@@ -45,7 +46,7 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		OpenPorts: []model.Port{}, FailedSSHSources: []model.SSHSource{},
 		SuspiciousProcesses: []model.SuspiciousProcess{}, FirewallRules: []model.FirewallRule{},
 		SecurityChecks: []model.SecurityCheck{}, FailedServices: []model.ServiceStatus{},
-		WebRuntimes: []model.WebRuntime{}, WebSecurityChecks: []model.SecurityCheck{},
+		WebRuntimes: []model.WebRuntime{}, WebSecurityChecks: []model.SecurityCheck{}, WebSites: []model.WebSitePolicy{},
 	}
 	if runtime.GOOS != "linux" {
 		hb.FirewallBackend = "unavailable"
@@ -66,6 +67,7 @@ func (c *Collector) Collect(name string, apply bool) model.Heartbeat {
 		hb.FailedServices = append([]model.ServiceStatus(nil), c.slow.FailedServices...)
 		hb.WebRuntimes = append([]model.WebRuntime(nil), c.slow.WebRuntimes...)
 		hb.WebSecurityChecks = append([]model.SecurityCheck(nil), c.slow.WebSecurityChecks...)
+		hb.WebSites = append([]model.WebSitePolicy(nil), c.slow.WebSites...)
 	}
 	hb.WAF = collectWAFStatus()
 	if c.lastWAF.IsZero() || time.Since(c.lastWAF) >= 10*time.Second {
@@ -128,6 +130,7 @@ func collectLinuxFast(hb *model.Heartbeat) {
 }
 
 func collectLinuxSlow(hb *model.Heartbeat) {
+	hb.WebSites = nginxsite.Collect()
 	if raw, err := commandOutput(6*time.Second, "journalctl", "-u", "ssh", "-u", "sshd", "--since", "24 hours ago", "--no-pager", "-o", "cat"); err == nil {
 		hb.FailedSSHSources, hb.FailedSSH24h = parseSSHFailures(string(raw))
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/huytech/morrow-warden/internal/model"
+	"github.com/huytech/morrow-warden/internal/nginxsite"
 	"github.com/huytech/morrow-warden/internal/store"
 	"github.com/huytech/morrow-warden/internal/waf"
 )
@@ -244,6 +245,21 @@ func validateAction(req model.ActionRequest, protectedPorts ...int) error {
 			return errors.New("invalid WAF configuration")
 		}
 		return waf.Validate(config)
+	}
+	if req.Type == "configure_nginx_site" {
+		if len(req.Target) > 2048 {
+			return errors.New("Nginx site policy is too large")
+		}
+		var policy model.WebSitePolicy
+		decoder := json.NewDecoder(strings.NewReader(req.Target))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&policy) != nil {
+			return errors.New("invalid Nginx site policy")
+		}
+		return nginxsite.Validate(policy)
+	}
+	if req.Type == "clear_nginx_site_cache" {
+		return nginxsite.Validate(nginxsite.Default(strings.TrimSpace(req.Target)))
 	}
 	if req.Type == "check_crs_update" || req.Type == "upgrade_crs" {
 		if strings.TrimSpace(req.Target) != "" {

@@ -177,3 +177,19 @@ func TestCRSMaintenanceActionValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestNginxSiteActionValidation(t *testing.T) {
+	policy := model.WebSitePolicy{Host: "example.com", Mode: "observe", RequestsPerSec: 10, Burst: 20, Connections: 20, Cache: "5m", CacheMaxMB: 256}
+	raw, _ := json.Marshal(policy)
+	if err := validateAction(model.ActionRequest{Type: "configure_nginx_site", Target: string(raw), TTLSeconds: 60}, 22); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAction(model.ActionRequest{Type: "clear_nginx_site_cache", Target: "example.com", TTLSeconds: 60}, 22); err != nil {
+		t.Fatal(err)
+	}
+	policy.Cache = "bad"
+	raw, _ = json.Marshal(policy)
+	if err := validateAction(model.ActionRequest{Type: "configure_nginx_site", Target: string(raw), TTLSeconds: 60}, 22); err == nil {
+		t.Fatal("invalid cache policy accepted")
+	}
+}
