@@ -35,6 +35,8 @@ var (
 	phpLocation    = regexp.MustCompile(`(?m)^\s*location\s+~\s+\\\.php\$\s*\{`)
 	fastCGIPass    = regexp.MustCompile(`(?m)^([ \t]*)fastcgi_pass\s+[^;]+;`)
 	managedBlock   = regexp.MustCompile(`(?ms)^[ \t]*# MORROW_SITE_POLICY_BEGIN[^\n]*\n.*?^[ \t]*# MORROW_SITE_POLICY_END[^\n]*\n?`)
+	headerBlock    = regexp.MustCompile(`(?ms)^[ \t]*# MORROW_CACHE_HEADER_BEGIN[^\n]*\n.*?^[ \t]*# MORROW_CACHE_HEADER_END[^\n]*\n?`)
+	serverStart    = regexp.MustCompile(`(?m)^([ \t]*)server\s*\{`)
 )
 
 type discoveredSite struct {
@@ -294,7 +296,7 @@ func applyState(state []model.WebSitePolicy, sites []discoveredSite, changedHost
 			return "", err
 		}
 		original := string(raw)
-		text := managedBlock.ReplaceAllString(original, "")
+		text := headerBlock.ReplaceAllString(managedBlock.ReplaceAllString(original, ""), "")
 		if policy, ok := byHost[site.Host]; ok && (policy.Mode != "off" || policy.Cache != "off") {
 			block := renderBlock(policy)
 			if !fastCGIPass.MatchString(text) {
@@ -302,6 +304,14 @@ func applyState(state []model.WebSitePolicy, sites []discoveredSite, changedHost
 				return "", fmt.Errorf("no supported PHP upstream found for %s", site.Host)
 			}
 			text = fastCGIPass.ReplaceAllStringFunc(text, func(match string) string { return block + match })
+			if policy.Cache != "off" && policy.ExposeCacheHeader {
+				var headerErr error
+				text, headerErr = insertCacheHeader(text, site.Host)
+				if headerErr != nil {
+					restore()
+					return "", headerErr
+				}
+			}
 		}
 		if text == original {
 			continue
@@ -330,6 +340,87 @@ func applyState(state []model.WebSitePolicy, sites []discoveredSite, changedHost
 		return "", fmt.Errorf("Nginx reload failed and policy was rolled back: %s", output)
 	}
 	return "Nginx traffic and cache policy applied for " + changedHost, nil
+}
+
+func insertCacheHeader(text, host string) (string, error) {
+	for _, match := range serverStart.FindAllStringSubmatchIndex(text, -1) {
+		open := strings.Index(text[match[0]:match[1]], "{") + match[0]
+		end := matchingBrace(text, open)
+		if end < 0 {
+			continue
+		}
+		block := text[match[0] : end+1]
+		if !strings.Contains(block, "fastcgi_pass") || !serverBlockHasHost(block, host) {
+			continue
+		}
+		lineEnd := strings.Index(text[open:end], "\n")
+		if lineEnd < 0 {
+			return "", fmt.Errorf("unsupported server block for %s", host)
+		}
+		position := open + lineEnd + 1
+		indent := text[match[2]:match[3]] + "    "
+		header := fmt.Sprintf("%s# MORROW_CACHE_HEADER_BEGIN %s\n%sadd_header X-Morrow-Cache $upstream_cache_status always;\n%s# MORROW_CACHE_HEADER_END %s\n", indent, host, indent, indent, host)
+		return text[:position] + header + text[position:], nil
+	}
+	return "", fmt.Errorf("application server block was not found for %s", host)
+}
+
+func serverBlockHasHost(block, host string) bool {
+	for _, match := range serverNameRule.FindAllStringSubmatch(block, -1) {
+		for _, value := range strings.Fields(match[1]) {
+			if value == host {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchingBrace(text string, open int) int {
+	depth := 0
+	single, double, comment, escaped := false, false, false, false
+	for index := open; index < len(text); index++ {
+		ch := text[index]
+		if comment {
+			if ch == '\n' {
+				comment = false
+			}
+			continue
+		}
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if !single && !double && ch == '#' {
+			comment = true
+			continue
+		}
+		if !double && ch == '\'' {
+			single = !single
+			continue
+		}
+		if !single && ch == '"' {
+			double = !double
+			continue
+		}
+		if single || double {
+			continue
+		}
+		if ch == '{' {
+			depth++
+		}
+		if ch == '}' {
+			depth--
+			if depth == 0 {
+				return index
+			}
+		}
+	}
+	return -1
 }
 
 func renderGlobal(policies map[string]model.WebSitePolicy) string {

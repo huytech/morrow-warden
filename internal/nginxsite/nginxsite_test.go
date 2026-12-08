@@ -60,9 +60,14 @@ func TestGeneratedConfigAcceptedByNginx(t *testing.T) {
 	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	policy := model.WebSitePolicy{Host: "example.com", Mode: "observe", RequestsPerSec: 8, Burst: 16, Connections: 12, Cache: "5m", CacheMaxMB: 64}
+	policy := model.WebSitePolicy{Host: "example.com", Mode: "observe", RequestsPerSec: 8, Burst: 16, Connections: 12, Cache: "5m", CacheMaxMB: 64, ExposeCacheHeader: true}
 	global := strings.ReplaceAll(renderGlobal(map[string]model.WebSitePolicy{policy.Host: policy}), "/var/cache/nginx/morrow/", cacheRoot+"/")
-	config := "pid " + filepath.Join(dir, "nginx.pid") + ";\nevents {}\nhttp {\n" + global + "server { listen 127.0.0.1:18081; location ~ \\.php$ {\n" + renderBlock(policy) + "fastcgi_pass 127.0.0.1:9000;\n}\n}\n}\n"
+	server := "server {\n    listen 127.0.0.1:18081;\n    server_name example.com;\n    add_header X-Frame-Options SAMEORIGIN;\n    location ~ \\.php$ {\n" + renderBlock(policy) + "fastcgi_pass 127.0.0.1:9000;\n    }\n}\n"
+	server, err = insertCacheHeader(server, policy.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := "pid " + filepath.Join(dir, "nginx.pid") + ";\nevents {}\nhttp {\n" + global + server + "}\n"
 	path := filepath.Join(dir, "nginx.conf")
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -70,5 +75,26 @@ func TestGeneratedConfigAcceptedByNginx(t *testing.T) {
 	output, err := exec.Command(nginx, "-t", "-p", dir+"/", "-c", path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("generated config rejected: %v\n%s\n%s", err, output, config)
+	}
+}
+
+func TestInsertCacheHeaderAtServerLevel(t *testing.T) {
+	config := "server {\n    server_name example.com www.example.com;\n    add_header X-Frame-Options SAMEORIGIN;\n    location ~ \\.php$ { fastcgi_pass 127.0.0.1:9000; }\n}\nserver { server_name other.example; return 301 /; }\n"
+	updated, err := insertCacheHeader(config, "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(updated, "add_header X-Morrow-Cache $upstream_cache_status always;") {
+		t.Fatal("cache header was not inserted")
+	}
+	if !strings.Contains(updated, "add_header X-Frame-Options SAMEORIGIN;") {
+		t.Fatal("existing security header was removed")
+	}
+	if strings.Count(updated, "MORROW_CACHE_HEADER_BEGIN") != 1 {
+		t.Fatal("cache header was inserted in multiple server blocks")
+	}
+	clean := headerBlock.ReplaceAllString(updated, "")
+	if strings.Contains(clean, "X-Morrow-Cache") {
+		t.Fatal("managed cache header could not be removed")
 	}
 }

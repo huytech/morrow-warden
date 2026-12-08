@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.6.2}"
+VERSION="${WARDEN_VERSION:-0.6.3}"
 SERVER=""
 TOKEN=""
 NAME="$(hostname -f 2>/dev/null || hostname)"

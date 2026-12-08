@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.6.2"
+const Version = "0.6.3"
 
 type Port struct {
 	Protocol string `json:"protocol"`
@@ -111,20 +111,21 @@ type WebRuntime struct {
 }
 
 type WebSitePolicy struct {
-	Host           string    `json:"host"`
-	Server         string    `json:"server"`
-	ServerVersion  string    `json:"serverVersion,omitempty"`
-	ServerActive   bool      `json:"serverActive"`
-	Aliases        []string  `json:"aliases,omitempty"`
-	PHP            bool      `json:"php"`
-	Supported      bool      `json:"supported"`
-	Mode           string    `json:"mode"`
-	RequestsPerSec int       `json:"requestsPerSec"`
-	Burst          int       `json:"burst"`
-	Connections    int       `json:"connections"`
-	Cache          string    `json:"cache"`
-	CacheMaxMB     int       `json:"cacheMaxMb"`
-	UpdatedAt      time.Time `json:"updatedAt,omitempty"`
+	Host              string    `json:"host"`
+	Server            string    `json:"server"`
+	ServerVersion     string    `json:"serverVersion,omitempty"`
+	ServerActive      bool      `json:"serverActive"`
+	Aliases           []string  `json:"aliases,omitempty"`
+	PHP               bool      `json:"php"`
+	Supported         bool      `json:"supported"`
+	Mode              string    `json:"mode"`
+	RequestsPerSec    int       `json:"requestsPerSec"`
+	Burst             int       `json:"burst"`
+	Connections       int       `json:"connections"`
+	Cache             string    `json:"cache"`
+	CacheMaxMB        int       `json:"cacheMaxMb"`
+	ExposeCacheHeader bool      `json:"exposeCacheHeader"`
+	UpdatedAt         time.Time `json:"updatedAt,omitempty"`
 }
 
 type ServiceStatus struct {
