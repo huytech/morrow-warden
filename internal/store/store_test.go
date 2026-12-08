@@ -153,3 +153,22 @@ func TestHeartbeatAggregatesAndDeduplicatesThreatActors(t *testing.T) {
 		}
 	}
 }
+
+func TestCompletedFirewallActionUpdatesAgentImmediately(t *testing.T) {
+	s, _ := New("")
+	agent, _, _ := s.Enroll("Server", "host")
+	if err := s.Heartbeat(agent.ID, model.Heartbeat{Name: "Server", Hostname: "host", ThreatSignals: []model.ThreatSignal{{ID: "one", IP: "198.51.100.20", Source: "nginx", Category: "wordpress_login"}}}); err != nil {
+		t.Fatal(err)
+	}
+	action, err := s.AddAction(agent.ID, model.ActionRequest{Type: "block_ip", Target: "198.51.100.20", TTLSeconds: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteAction(agent.ID, action.ID, model.ActionResult{Status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Agents()[0]
+	if len(got.FirewallRules) != 1 || !got.FirewallRules[0].Permanent || !got.ThreatActors[0].Blocked {
+		t.Fatalf("block was not reflected immediately: %#v", got)
+	}
+}

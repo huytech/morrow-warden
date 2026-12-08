@@ -467,12 +467,57 @@ func (s *Store) CompleteAction(agentID, actionID string, result model.ActionResu
 	now := time.Now().UTC()
 	action.Status, action.Message, action.FinishedAt = result.Status, result.Message, &now
 	s.data.Actions[actionID] = action
+	if result.Status == "completed" {
+		s.applyCompletedFirewallActionLocked(action)
+	}
 	severity := "info"
 	if result.Status == "failed" {
 		severity = "critical"
 	}
 	s.addEventLocked(model.Event{AgentID: agentID, Severity: severity, Type: "action." + result.Status, Message: action.Type + " " + result.Status, Metadata: map[string]any{"target": action.Target, "detail": result.Message}})
 	return s.persistLocked()
+}
+
+func (s *Store) applyCompletedFirewallActionLocked(action model.Action) {
+	agent, ok := s.data.Agents[action.AgentID]
+	if !ok {
+		return
+	}
+	kind := ""
+	switch action.Type {
+	case "block_ip", "unblock_ip":
+		kind = "ip"
+	case "block_port", "unblock_port":
+		kind = "port"
+	default:
+		return
+	}
+	filtered := make([]model.FirewallRule, 0, len(agent.FirewallRules)+1)
+	for _, rule := range agent.FirewallRules {
+		if rule.Kind != kind || rule.Target != action.Target {
+			filtered = append(filtered, rule)
+		}
+	}
+	if strings.HasPrefix(action.Type, "block_") {
+		expires := "refreshing"
+		if action.TTLSeconds == 0 {
+			expires = ""
+		}
+		filtered = append(filtered, model.FirewallRule{Kind: kind, Target: action.Target, ExpiresIn: expires, Permanent: action.TTLSeconds == 0})
+	}
+	agent.FirewallRules = filtered
+	for index := range agent.ThreatActors {
+		if agent.ThreatActors[index].IP != action.Target {
+			continue
+		}
+		agent.ThreatActors[index].Blocked = strings.HasPrefix(action.Type, "block_")
+		agent.ThreatActors[index].Permanent = action.TTLSeconds == 0 && strings.HasPrefix(action.Type, "block_")
+		agent.ThreatActors[index].BlockExpiresIn = ""
+		if agent.ThreatActors[index].Blocked && !agent.ThreatActors[index].Permanent {
+			agent.ThreatActors[index].BlockExpiresIn = "refreshing"
+		}
+	}
+	s.data.Agents[action.AgentID] = agent
 }
 
 func (s *Store) Events(limit int) []model.Event {
