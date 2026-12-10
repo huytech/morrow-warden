@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "0.9.0"
+const Version = "0.9.1"
 
 type Port struct {
 	Protocol string `json:"protocol"`

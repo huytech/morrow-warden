@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPOSITORY="${WARDEN_REPOSITORY:-huytech/morrow-warden}"
-VERSION="${WARDEN_VERSION:-0.9.0}"
+VERSION="${WARDEN_VERSION:-0.9.1}"
 SERVER_IP=""
 HTTPS_PORT="8443"
 APPLY=false
@@ -308,12 +308,13 @@ else
 fi
 nginx -t
 
+install -d -o root -g root -m 0700 /var/backups/morrow-warden-web-blacklist
 systemctl daemon-reload
 systemctl enable morrow-warden-control-plane.service morrow-warden-web.service morrow-warden-agent.service morrow-warden-waf-helper.service >/dev/null
 systemctl restart morrow-warden-control-plane.service
 systemctl restart morrow-warden-web.service
-systemctl restart morrow-warden-agent.service
 systemctl restart morrow-warden-waf-helper.service
+systemctl restart morrow-warden-agent.service
 systemctl reload nginx
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
