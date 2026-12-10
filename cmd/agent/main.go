@@ -16,6 +16,7 @@ import (
 	"github.com/huytech/morrow-warden/internal/model"
 	"github.com/huytech/morrow-warden/internal/nginxsite"
 	"github.com/huytech/morrow-warden/internal/waf"
+	"github.com/huytech/morrow-warden/internal/webblacklist"
 )
 
 func main() {
@@ -46,11 +47,21 @@ func main() {
 	}
 	manager := firewall.New(config.ProtectedPorts)
 	collector := warden.NewCollector()
+	var lastBlacklistSync time.Time
+	webHelperReady := func() bool { _, err := os.Stat(waf.SocketPath); return err == nil }
 	run := func() {
 		hb := collector.Collect(config.Name, config.ApplyEnabled)
 		if err := client.Heartbeat(hb); err != nil {
 			logger.Error("heartbeat", "error", err)
 			return
+		}
+		if runtime.GOOS == "linux" && webHelperReady() && (lastBlacklistSync.IsZero() || time.Since(lastBlacklistSync) >= time.Minute) {
+			if message, syncErr := webblacklist.SyncViaHelper(); syncErr != nil {
+				logger.Warn("sync web blacklist", "error", syncErr)
+			} else {
+				lastBlacklistSync = time.Now()
+				logger.Debug("web blacklist synchronized", "message", message)
+			}
 		}
 		action, err := client.NextAction()
 		if err != nil {
@@ -121,6 +132,15 @@ func main() {
 				result.Message = message
 				if result.Message == "" {
 					result.Message = "firewall action applied"
+				}
+				if (action.Type == "block_ip" || action.Type == "unblock_ip") && webHelperReady() {
+					if syncMessage, syncErr := webblacklist.SyncViaHelper(); syncErr != nil {
+						logger.Warn("sync web blacklist after firewall action", "target", action.Target, "error", syncErr)
+						result.Message += "; web blacklist sync pending retry"
+					} else {
+						lastBlacklistSync = time.Now()
+						result.Message += "; " + syncMessage
+					}
 				}
 			}
 		}

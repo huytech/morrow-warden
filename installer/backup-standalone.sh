@@ -14,6 +14,7 @@ items=()
 [[ -f /etc/nginx/snippets/morrow-waf-error-page.conf ]] && items+=(etc/nginx/snippets/morrow-waf-error-page.conf)
 [[ -f /usr/share/morrow-warden/waf/__morrow_waf_blocked.html ]] && items+=(usr/share/morrow-warden/waf/__morrow_waf_blocked.html)
 [[ -f /etc/nginx/conf.d/morrow-waf.conf ]] && items+=(etc/nginx/conf.d/morrow-waf.conf)
+[[ -f /etc/nginx/conf.d/morrow-web-blacklist.conf ]] && items+=(etc/nginx/conf.d/morrow-web-blacklist.conf)
 [[ -d /etc/nginx/modsec ]] && items+=(etc/nginx/modsec)
 if (( ${#items[@]} == 0 )); then
   echo "No Morrow Warden data was found to back up." >&2

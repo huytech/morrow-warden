@@ -363,7 +363,7 @@ function FirewallPage({ agent, busy, onNewRule, onUnblock }: { agent?: Agent; bu
       <div className="panel-heading"><div><p>Managed nftables table</p><h2>Active managed rules</h2></div><span>{rules.length} active</span></div>
       {rules.length ? <div className="table-wrap"><table><thead><tr><th>Resource</th><th>Target</th><th>Expires</th><th>Action</th></tr></thead><tbody>{rules.map(rule => <tr key={`${rule.kind}-${rule.target}`}><td><span className="backend">{rule.kind === "ip" ? "IPv4" : "TCP port"}</span></td><td><b className="mono-value">{rule.target}</b></td><td>{rule.permanent ? "Permanent" : formatExpiry(rule.expiresIn || "pending refresh")}</td><td><button className="table-action" disabled={busy} onClick={() => onUnblock(rule)}><ShieldCheck />Unblock</button></td></tr>)}</tbody></table></div> : <Empty title="No active managed rules" text="Temporary and permanent blocks created by Morrow Warden will appear here." />}
     </section>
-    <div className="safety-note wide-note"><ShieldCheck /><p><b>Management lockout protection.</b> SSH port 22 and the configured dashboard port are rejected by both the control plane and the agent. IP blocks may be temporary or permanent; current operator and management ports remain protected.</p></div>
+    <div className="safety-note wide-note"><ShieldCheck /><p><b>Management lockout protection.</b> SSH port 22 and the configured dashboard port are rejected by both the control plane and the agent. IP blocks may be temporary or permanent and are synchronized to Nginx for trusted Cloudflare traffic. Current operator and management ports remain protected.</p></div>
   </div>;
 }
 

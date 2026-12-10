@@ -11,7 +11,7 @@ rm -f /usr/local/sbin/morrow-warden-reset-password /usr/local/sbin/morrow-warden
 if [[ -f /etc/nginx/conf.d/morrow-waf.conf ]]; then
   sed -i 's/^modsecurity on;/modsecurity off;/' /etc/nginx/conf.d/morrow-waf.conf
 fi
-rm -f /etc/nginx/sites-enabled/morrow-warden.conf /etc/nginx/sites-available/morrow-warden.conf
+rm -f /etc/nginx/sites-enabled/morrow-warden.conf /etc/nginx/sites-available/morrow-warden.conf /etc/nginx/conf.d/morrow-web-blacklist.conf
 rm -rf /opt/morrow-warden
 systemctl daemon-reload
 nginx -t >/dev/null 2>&1 && systemctl reload nginx || true

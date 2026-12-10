@@ -1,7 +1,7 @@
 [Unit]
 Description=Morrow Warden security agent
-After=network-online.target morrow-warden-control-plane.service
-Wants=network-online.target
+After=network-online.target morrow-warden-control-plane.service morrow-warden-waf-helper.service
+Wants=network-online.target morrow-warden-waf-helper.service
 
 [Service]
 Type=simple

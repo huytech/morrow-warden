@@ -16,8 +16,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/etc/nginx /etc/morrow-warden /var/backups/morrow-warden-waf /var/backups/morrow-warden-nginx-sites /var/cache/nginx /var/log/nginx /run/nginx.pid -/var/log/modsecurity -/var/cache/modsecurity
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/etc/nginx /etc/morrow-warden /var/backups/morrow-warden-waf /var/backups/morrow-warden-nginx-sites /var/backups/morrow-warden-web-blacklist /var/cache/nginx /var/log/nginx /run/nginx.pid -/var/log/modsecurity -/var/cache/modsecurity
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 LockPersonality=true
 MemoryDenyWriteExecute=true
 

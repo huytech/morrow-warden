@@ -11,6 +11,7 @@ import (
 	"github.com/huytech/morrow-warden/internal/model"
 	"github.com/huytech/morrow-warden/internal/nginxsite"
 	"github.com/huytech/morrow-warden/internal/waf"
+	"github.com/huytech/morrow-warden/internal/webblacklist"
 )
 
 func main() {
@@ -66,6 +67,17 @@ func main() {
 			return
 		}
 		logger.Info("OWASP CRS maintenance completed", "message", message)
+		write(w, 200, map[string]string{"message": message})
+	})
+	mux.HandleFunc("POST /sync-web-blacklist", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		message, err := webblacklist.SyncLocal()
+		if err != nil {
+			logger.Warn("sync web blacklist", "error", err)
+			write(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
 		write(w, 200, map[string]string{"message": message})
 	})
 	mux.HandleFunc("POST /apply-nginx-site", func(w http.ResponseWriter, r *http.Request) {
